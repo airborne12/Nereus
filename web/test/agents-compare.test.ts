@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { StepFacts, TurnPair } from '../src/api/agents.ts';
-import { type Cell, delta, FACTS, planRows, sideLane, toolsLabel } from '../src/lib/agents/compare.ts';
+import { type Cell, delta, FACTS, factText, planRows, sideLane, toolsLabel } from '../src/lib/agents/compare.ts';
 import type { Turn } from '../src/lib/agents/lanes.ts';
 
 const turnOf = (no: number, steps: number, extra: Partial<Turn> = {}): Turn => ({
@@ -57,4 +57,14 @@ test('how session B differs from session A, written like the values above it', (
   assert.equal(delta(FACTS[0]!, a, a), 'same');
   assert.equal(toolsLabel('Bash Bash Read Bash'), 'Bash ×2 Read Bash');
   assert.equal(toolsLabel('reply'), 'reply');
+});
+
+test('missing token counts do not imply a saving', () => {
+  const fact = FACTS.find((f) => f.label === 'Tokens')!;
+  const a = { input_tokens: 7, output_tokens: 12 };
+  const b = { input_tokens: null, output_tokens: null };
+  assert.equal(factText(fact, a), '19');
+  assert.equal(factText(fact, b), '—');
+  assert.equal(delta(fact, a, b), '—');
+  assert.equal(delta(fact, b, b), '—');
 });

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
-import { type Browser, type Page, chromium } from 'playwright';
+import { type Browser, type Page, type Request, chromium } from 'playwright';
 import { ContentStore } from '../../server/src/control/content/store.ts';
 import { createServer } from 'node:http';
 import { AuthStore } from '../../server/src/control/auth/store.ts';
@@ -740,6 +740,11 @@ test('saved search rename, tag filtering and delete confirmation persist through
   const dialog = page.getByRole('dialog', { name: 'Save search', exact: true });
   await dialog.getByLabel('Name', { exact: true }).fill('Lifecycle search');
   await dialog.getByLabel('Tags', { exact: true }).fill('before');
+  const reads = new Set<string>();
+  const recordRead = (request: Request) => {
+    if (request.method() === 'GET') reads.add(new URL(request.url()).pathname);
+  };
+  page.on('request', recordRead);
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByLabel('Saved search name').waitFor();
   const id = new URL(page.url()).searchParams.get('saved')!;
@@ -747,6 +752,8 @@ test('saved search rename, tag filtering and delete confirmation persist through
   await page.getByLabel('Saved search name').fill('Lifecycle renamed');
   await page.getByLabel('Saved search name').press('Enter');
   assert.equal((await renamed).status(), 200);
+  page.off('request', recordRead);
+  assert.ok(!reads.has(`/api/saved-searches/${id}`), 'the create response should populate the editable bar');
   const tagged = page.waitForResponse((r) => r.url().endsWith(`/api/saved-searches/${id}`) && r.request().method() === 'PUT');
   await page.getByLabel('Tags', { exact: true }).fill('lifecycle, after');
   await page.getByLabel('Tags', { exact: true }).blur();

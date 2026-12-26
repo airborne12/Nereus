@@ -72,7 +72,7 @@ test('a tree another runner finished after this pass read the list is left alone
 });
 
 test('a tree that fails is named, gives its lease back, stays due, and the pass goes on', async () => {
-  const s = stubs({ failOn: "DELETE FROM otel.agent_risks WHERE session_id IN ('a'" });
+  const s = stubs({ failOn: "DELETE FROM otel.agent_risks WHERE root_id = 'a'" });
   assert.deepEqual(await runRules(s.deps), { trees: 1, risks: 0, held: 0, failed: [{ root: 'a', error: 'doris is away' }] });
   // Nothing of tree a was loaded and no count was written, so a later run takes it again.
   assert.deepEqual(s.log, ['release rules:a', 'DELETE FROM b', 'UPDATE otel.agent_sessions b', 'release rules:b']);

@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../../api/agents.ts';
+import { ContextLossPanel } from '../../components/agents/ContextLossPanel.tsx';
 import { Lanes } from '../../components/agents/Lanes.tsx';
+import { Outcome } from '../../components/agents/Outcome.tsx';
 import { CutPane, StepPane, TurnPane } from '../../components/agents/Pane.tsx';
+import { ReviewDialog } from '../../components/agents/ReviewDialog.tsx';
 import { RiskPane } from '../../components/agents/RiskPane.tsx';
 import { SqlDialog } from '../../components/agents/SqlDialog.tsx';
+import { TimelinePane } from '../../components/agents/TimelinePane.tsx';
+import { evidenceKey } from '../../lib/agents/overview.ts';
 import { blockOf } from '../../lib/agents/chat.ts';
 import { duration, num, plural, stamp, text, timeOf, tokens } from '../../lib/agents/format.ts';
 import {
   type Branch, branchKey, buildTree, type Item, itemsKey, itemsOf, type JumpKind, jumpTargets, type LaneRow, laneRows, nextTarget, pagesToRead, reveal,
   rowKeyOf, STEPS_PAGE, type Tree,
 } from '../../lib/agents/lanes.ts';
+import { memoryUrl } from '../../lib/agents/memories.ts';
 import { sessionName, sessionUrl } from '../../lib/agents/pages.ts';
-import { riskAt, riskKey, riskMarks, riskRowKey } from '../../lib/agents/risks.ts';
+import { eventKey, riskAt, riskKey, riskMarks, riskRowKey } from '../../lib/agents/risks.ts';
 import { parseMarks, parseSel, type Selection, selKey, stepKey, turnKey } from '../../lib/agents/select.ts';
 import type { Go } from '../../Root.tsx';
 import type { From } from './TablePage.tsx';
@@ -44,7 +50,7 @@ function exactness(tree: Tree): string {
 }
 
 /** The session page: one line of facts, the trajectory as lanes on the left, the selection as a chat on the right. */
-export function SessionPage({ id, search, go }: { id: string; search: string; go: Go }) {
+export function SessionPage({ id, search, go, admin }: { id: string; search: string; go: Go; admin: boolean }) {
   const [tree, setTree] = useState<Tree | null>(null);
   const [treeSql, setTreeSql] = useState<api.Statement[]>([]);
   const [stepsSql, setStepsSql] = useState<api.Statement[]>([]);
@@ -54,8 +60,14 @@ export function SessionPage({ id, search, go }: { id: string; search: string; go
   const [detail, setDetail] = useState<Detail | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [showSql, setShowSql] = useState(false);
+  const [review, setReview] = useState(false);
+  const [saved, setSaved] = useState<api.Row | null>(null);
+  const [timelineSql, setTimelineSql] = useState<api.Statement[]>([]);
+  const [extraSql, setExtraSql] = useState<api.Statement[]>([]);
+  const [showAmnesia, setShowAmnesia] = useState(false);
   // The risks the safety rules found in the tree, and the rules, as the tree answer brought them.
   const [risks, setRisks] = useState<{ list: api.Risk[]; cut: boolean; rules: api.RuleInfo[] }>({ list: [], cut: false, rules: [] });
+  const [wrote, setWrote] = useState<NonNullable<api.TreeAnswer['memories']>>([]);
   // What the callbacks of the lanes read; the rows keep one identity, so they are not drawn again.
   const live = useRef({ tree, rows: rowsByTurn, reading: new Map<string, Promise<void>>(), places: new Map<string, Place>() });
   // The items of each turn, kept until that turn's rows change, so reading one turn does not rebuild the others.
@@ -76,6 +88,7 @@ export function SessionPage({ id, search, go }: { id: string; search: string; go
       if (a.openAll) setOpen(new Set([...t.main.turns.map((x) => turnKey(x.sid, x.no)), ...[...t.branches.values()].filter((b) => b.parent !== null).map((b) => branchKey(b.sid))]));
       setTreeSql(a.sql);
       setRisks({ list: a.risks ?? [], cut: a.risksCut ?? false, rules: a.rules ?? [] });
+      setWrote(a.memories ?? []);
       setTree(t);
     }, (e: Error) => { if (!ac.signal.aborted) setError(e.message); });
     return () => ac.abort();
@@ -108,6 +121,7 @@ export function SessionPage({ id, search, go }: { id: string; search: string; go
   const rows = useMemo(() => (tree ? laneRows(tree, { items, open }) : []), [tree, items, open]);
   const params = useMemo(() => new URLSearchParams(search), [search]);
   const param = params.get('sel');
+  const timeline = params.get('view') === 'timeline';
   // The rows a match of a pattern marks; they stay marked while the selection moves.
   const marksParam = params.get('marks');
   // The risk the address names, when the tree has it. While it is shown, its events are what is marked.
@@ -141,6 +155,7 @@ export function SessionPage({ id, search, go }: { id: string; search: string; go
 
   // What the right side reads for the selection.
   useEffect(() => {
+    setExtraSql([]);
     if (!sel || !key) return;
     const ac = new AbortController();
     const done = (d: Detail) => { if (!ac.signal.aborted) setDetail(d); };
@@ -150,6 +165,10 @@ export function SessionPage({ id, search, go }: { id: string; search: string; go
     else api.compaction(sel.sid, sel.seq, ac.signal).then((answer) => done({ key, kind: 'cut', answer }), fail);
     return () => ac.abort();
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!showAmnesia && sel?.kind !== 'cut') setExtraSql([]);
+  }, [showAmnesia, sel?.kind]);
 
   // Where the selection sits, as soon as it is known: from a jump, from the rows on screen, or from what the right side read.
   const place: Place | null = useMemo(() => {
@@ -211,11 +230,12 @@ export function SessionPage({ id, search, go }: { id: string; search: string; go
   };
 
   const from = window.history.state as From | null;
-  const back = <button type="button" className="ag-back" onClick={() => go(from?.from ?? '/agents/sessions')}>← {from?.label ?? 'Sessions'}</button>;
+  const back = <button type="button" className="ag-back" onClick={() => go(from?.from ?? '/agents/sessions', { state: from?.parent })}>← {from?.label ?? 'Sessions'}</button>;
   if (error && !tree) return <div className="ag-spage"><header className="ag-shead"><div className="ag-stitle">{back}<h1>Session</h1></div></header><div className="error" role="alert">{error}</div></div>;
   if (!tree) return <div className="ag-spage"><header className="ag-shead"><div className="ag-stitle">{back}<h1>Session</h1></div></header><div className="empty">Loading…</div></div>;
 
-  const m = tree.main.row;
+  const m = { ...tree.main.row, ...saved };
+  const evidence = evidenceKey(m);
   const started = timeOf(m.started_at);
   const ended = timeOf(m.last_event_at);
   const counts: Record<JumpKind, number> = {
@@ -227,7 +247,19 @@ export function SessionPage({ id, search, go }: { id: string; search: string; go
   const fresh = detail?.key === key ? detail : null;
   const stepNo = fresh?.kind === 'step' ? num(fresh.answer.step.step) : null;
   const turnNo = sel?.kind === 'turn' ? sel.turn : place?.turn ?? null;
+  const turn = branch?.turns.find((t) => t.no === turnNo);
+  const focus = num(params.get('event')) || (sel?.kind === 'step' ? sel.seq : 0);
   const output = fresh?.kind === 'step' ? fresh.answer.output.map(blockOf) : [];
+  const anchors = risk
+    ? risk.steps.filter((s) => s.kind === 'reply' || (s.kind === 'call' && s.call != null))
+        .map((s) => ({ key: eventKey(risk.session_id, s), label: `Flagged · Step ${s.step} · ${s.what}`, preview: s.target }))
+        .filter((a, i, all) => all.findIndex((b) => b.key === a.key) === i)
+    : branch && fresh?.kind === 'step' && sel?.kind === 'step' && stepNo
+      ? [{ key: stepKey(branch.sid, sel.seq), label: `Selected · ${inner ? branch.name : 'Main'} · Step ${stepNo}`,
+          preview: output.filter((b) => b.role === 'assistant' && b.kind === 'text').map((b) => b.text).join(' ') }]
+      : turn?.lastCall && sel?.kind === 'turn'
+        ? [{ key: stepKey(turn.sid, turn.lastCall), label: `${inner ? branch?.name : 'Main'} · Last step of turn ${turn.no} · Step ${turn.firstStep + turn.steps - 1}` }]
+        : [];
   const shownKey = (risk && riskRowKey(risk)) ?? key;
   const childAt = (callSeq: number): Branch | null => [...tree.branches.values()].find((b) => b.parent === sel?.sid && b.parentSeq === callSeq) ?? null;
 
@@ -236,13 +268,38 @@ export function SessionPage({ id, search, go }: { id: string; search: string; go
       <header className="ag-shead">
         <div className="ag-stitle">
           {back}<h1>{sessionName({ ...m, first_input: tree.main.turns[0]?.userInput })}</h1><code title="session_id">{tree.main.sid}</code>
-          <span className="ag-head-tools"><button type="button" aria-haspopup="dialog" onClick={() => setShowSql(true)}>SQL</button></span>
+          <span className="ag-head-tools">
+            <Outcome value={m.outcome} />
+            <button type="button" className="rv-open" aria-haspopup="dialog" onClick={() => setReview(true)}>{admin ? 'Review task' : 'View review'}</button>
+            {!risk && key && <button type="button" disabled={!turn} aria-pressed={timeline}
+              onClick={() => go(sessionUrl(id, key, marksParam) + (timeline ? '' : '&view=timeline'), { replace: true })}>
+              {timeline ? 'Conversation' : 'Timeline'}
+            </button>}
+            {(counts.compaction > 0 || counts.repeated > 0) && (
+              <button type="button" aria-pressed={showAmnesia} onClick={() => setShowAmnesia(!showAmnesia)}>
+                Context loss
+              </button>
+            )}
+            <button type="button" disabled={!!key && !fresh} aria-haspopup="dialog" onClick={() => setShowSql(true)}>SQL</button>
+          </span>
         </div>
         <p className="ag-sfacts">
           {started !== null && ended !== null ? `${stamp(started)} to ${stamp(ended)} · ` : ''}{plural(num(m.turns), 'turn')} · {plural(num(m.steps), 'step')} · {plural(num(m.tool_calls), 'tool call')}
-          {' · '}{duration(num(m.active_us))} active · {tokens(num(m.input_tokens) + num(m.output_tokens))} tokens · peak context {tokens(num(m.peak_ctx_tokens))}
+          {' · '}{duration(num(m.active_us))} active · {m.input_tokens == null || m.output_tokens == null ? 'token usage incomplete' :
+            <>{tokens(num(m.input_tokens) + num(m.output_tokens))} tokens excluding cache · peak context {tokens(num(m.peak_ctx_tokens))}</>}
           {m.model ? ` · ${text(m.model)}` : ''}{m.user_id ? ` · ${text(m.user_id)}` : ''}{exactness(tree) ? ` · ${exactness(tree)}` : ''}
         </p>
+        {text(m.reason) && <div className="rv-summary">
+          {evidence && <button className="ov-link" onClick={() => select(evidence)}>{m.evidence_session_id !== tree.main.sid ? 'Sub-agent · ' : ''}Step {text(m.evidence_step)}</button>}
+          <span className="ov-clip" title={text(m.reason)}>{text(m.reason)}</span>
+          {!!num(m.training) && <span className="ov-approved">Approved for training</span>}
+        </div>}
+        {m.outcome === 'outdated' && <p className="ov-warn">The capture changed. A new review is required to reuse this task.</p>}
+        {wrote.length > 0 && (
+          <p className="ag-wrote">{wrote.map((w) => (
+            <button type="button" key={`${w.agent}\n${w.scope}\n${w.name}`} onClick={() => go(memoryUrl(w), { state: { from: sessionUrl(id, param, marksParam), label: 'Session' } satisfies From })}>Wrote memory {w.name}</button>
+          ))}</p>
+        )}
         {(risks.list.length > 0 || JUMPS.some((j) => counts[j.kind] > 0)) && (
           <p className="ag-jump">
             {/* Safety risks come first: they are what a reader of the session must not miss. */}
@@ -266,6 +323,8 @@ export function SessionPage({ id, search, go }: { id: string; search: string; go
         {risk ? (
           <RiskPane key={riskKey(risk)} risk={risk} at={riskNo} total={risks.list.length} rule={risks.rules.find((r) => r.id === risk.rule)}
             agent={tree.branches.get(risk.session_id)?.parent ? tree.branches.get(risk.session_id)!.name : ''} onShow={showRisk} onOpen={select} />
+        ) : timeline && branch && turn ? (
+          <TimelinePane key={key} branch={branch} turn={turn.no} focus={focus} select={select} childAt={childAt} setSql={setTimelineSql} go={go} />
         ) : (
         <div className="ag-pane" key={key}>
           {sel && sel.kind !== 'turn' && (
@@ -288,13 +347,18 @@ export function SessionPage({ id, search, go }: { id: string; search: string; go
           )}
           {fresh?.kind === 'step' && (
             <StepPane answer={fresh.answer} older={fresh.older} onOlder={older} loadingOlder={loadingOlder} childOf={childAt}
-              isOpen={(b) => open.has(branchKey(b.sid))} onTwist={(b) => onTwist(branchKey(b.sid))} />
+              isOpen={(b) => open.has(branchKey(b.sid))} onTwist={(b) => onTwist(branchKey(b.sid))} go={go} onSql={setExtraSql} />
           )}
-          {fresh?.kind === 'cut' && <CutPane answer={fresh.answer} />}
+          {fresh?.kind === 'cut' && <CutPane answer={fresh.answer} sessionId={tree.main.sid} select={select} onSql={setExtraSql} />}
+          {showAmnesia && sel?.kind !== 'cut' && (
+            <ContextLossPanel sessionId={tree.main.sid} select={select} onSql={setExtraSql} />
+          )}
         </div>
         )}
       </div>
-      {showSql && <SqlDialog statements={[...treeSql, ...stepsSql, ...(fresh && fresh.kind !== 'error' ? fresh.answer.sql : [])]} onClose={() => setShowSql(false)} />}
+      {showSql && <SqlDialog statements={[...treeSql, ...stepsSql, ...(fresh && fresh.kind !== 'error' ? fresh.answer.sql : []), ...(timeline ? timelineSql : []), ...extraSql]} onClose={() => setShowSql(false)} />}
+      {review && <ReviewDialog root={m} admin={admin} anchors={anchors} onClose={() => setReview(false)}
+        onSave={(r) => { setSaved(r); setReview(false); }} jump={(key) => { setReview(false); select(key); }} />}
     </div>
   );
 }

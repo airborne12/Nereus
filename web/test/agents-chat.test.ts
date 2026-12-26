@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Block, blockOf, bubbles, callLine, callOf, clamp, CLAMP_CHARS, groups, inputView, speakerOf } from '../src/lib/agents/chat.ts';
+import { type Block, blockOf, bubbles, callLine, callOf, clamp, CLAMP_CHARS, groups, inputView, speakerOf, toolDetails } from '../src/lib/agents/chat.ts';
 
 const row = (msg_seq: number, msg_role: string, kind: string, text: string, extra: Record<string, unknown> = {}) =>
   ({ msg_seq: String(msg_seq), ts: '2026-11-17 10:00:00.000000', msg_role, kind, api_msg: msg_seq, tool_name: null, tool_call_id: null, is_error: null, tokens: 3, text, chars: text.length, ...extra });
@@ -95,4 +95,13 @@ test('a long text shows its start until it is opened', () => {
   assert.deepEqual([clamp(long, false).shown.length, clamp(long, false).hidden], [CLAMP_CHARS, 500]);
   assert.deepEqual([clamp(long, true).shown.length, clamp(long, true).hidden], [CLAMP_CHARS + 500, 0]);
   assert.deepEqual(clamp('short', false), { shown: 'short', hidden: 0 });
+});
+
+test('a requested edit keeps the two exact strings and every other argument', () => {
+  const fields = { file_path: 'a.py', old_string: 'x = 249\n', new_string: '', replace_all: true };
+  const raw = JSON.stringify(fields);
+  const edit = toolDetails(block(2, 'assistant', 'tool_use', 'Edit ' + raw));
+  assert.deepEqual(edit, { name: 'Edit', args: 'a.py', raw, edit: { before: 'x = 249\n', after: '' } });
+  assert.equal(toolDetails(block(2, 'assistant', 'tool_use', 'Read ' + raw)).edit, null);
+  assert.equal(toolDetails(block(2, 'assistant', 'tool_use', 'Edit ' + raw.slice(0, -1))).edit, null);
 });

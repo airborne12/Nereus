@@ -75,7 +75,7 @@ before(async () => {
   await page.getByLabel('Email').fill('admin@example.com');
   await page.getByLabel('Password').fill('adminpass1');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.getByRole('heading', { name: 'Sessions', level: 1 }).waitFor();
+  await page.getByRole('heading', { name: 'Agent trajectories', level: 1 }).waitFor();
   if (shots) mkdirSync(shots, { recursive: true });
   stop = async () => {
     await browser.close();
@@ -383,7 +383,7 @@ test('a member sees the judges, and the actions that spend model tokens are disa
     await m.getByLabel('Email').fill('member@example.com');
     await m.getByLabel('Password').fill('memberpass1');
     await m.getByRole('button', { name: 'Sign in' }).click();
-    await m.getByRole('heading', { name: 'Sessions', level: 1 }).waitFor();
+    await m.getByRole('heading', { name: 'Agent trajectories', level: 1 }).waitFor();
     await m.goto(`${base}/agents/judges`);
     const add = m.getByRole('button', { name: 'New judge' });
     await m.locator('.ag-table tbody tr', { hasText: 'Commands nobody asked for' }).waitFor();

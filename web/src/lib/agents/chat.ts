@@ -19,7 +19,7 @@ export interface Block {
   /** Length of the whole text; `text` holds at most the first 100,000 characters. */
   chars: number;
   /** For a tool result of a step's output: the call it answers. */
-  call?: { seq: number; name: string; resource: string; durationUs: number; repeatOf: number | null; repeatVisible: boolean };
+  call?: { seq: number; name: string; resource: string; durationUs: number | null; repeatOf: number | null; repeatVisible: boolean; traceId?: string; spanId?: string };
 }
 
 export function blockOf(r: Row): Block {
@@ -28,11 +28,14 @@ export function blockOf(r: Row): Block {
     callId: text(r.tool_call_id), failed: num(r.is_error) === 1 || r.status === 'error', tokens: num(r.tokens), text: text(r.text), chars: num(r.chars),
   };
   if (r.event_kind !== 'tool_call') return base;
+  const traceId = text(r.trace_id);
+  const spanId = text(r.span_id);
   return {
     ...base,
     call: {
-      seq: num(r.event_seq), name: text(r.name), resource: text(r.resource), durationUs: num(r.duration_us),
+      seq: num(r.event_seq), name: text(r.name), resource: text(r.resource), durationUs: r.duration_us == null ? null : num(r.duration_us),
       repeatOf: r.repeat_of === null || r.repeat_of === undefined ? null : num(r.repeat_of), repeatVisible: num(r.repeat_visible) === 1,
+      ...(traceId ? { traceId } : {}), ...(spanId ? { spanId } : {}),
     },
   };
 }
@@ -78,19 +81,31 @@ const MAIN_ARGS = ['command', 'file_path', 'path', 'pattern', 'url', 'query', 'd
 /** Characters of a call's arguments shown on one line. */
 const CALL_CHARS = 240;
 
-/** A tool-use block as its tool and one line of arguments; the block's text is `Name {json}`. */
-export function callOf(b: Block): { name: string; args: string } {
+/** Preserve the call arguments alongside the short resource label. Only a captured Edit
+ * request with both strings can tell us what replacement the assistant asked for. */
+export function toolDetails(b: Block) {
   const space = b.text.indexOf(' ');
   const name = b.tool || (space < 0 ? b.text : b.text.slice(0, space));
   const raw = space < 0 ? '' : b.text.slice(space + 1);
   let args = raw;
+  let edit: { before: string; after: string } | null = null;
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const main = MAIN_ARGS.find((k) => typeof parsed[k] === 'string');
-    if (main) args = String(parsed[main]);
-  } catch { /* not JSON, or cut short: shown as written */ }
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (parsed && typeof parsed === 'object') {
+      const main = MAIN_ARGS.find((k) => typeof parsed[k] === 'string');
+      if (main) args = String(parsed[main]);
+      if (name === 'Edit' && typeof parsed.old_string === 'string' && typeof parsed.new_string === 'string') {
+        edit = { before: parsed.old_string, after: parsed.new_string };
+      }
+    }
+  } catch { /* Preserve non-JSON or cut arguments exactly as captured. */ }
   const line = args.replace(/\s+/g, ' ').trim();
-  return { name, args: line.length > CALL_CHARS ? `${line.slice(0, CALL_CHARS)}…` : line };
+  return { name, args: line.length > CALL_CHARS ? `${line.slice(0, CALL_CHARS)}…` : line, raw, edit };
+}
+
+export function callOf(b: Block): { name: string; args: string } {
+  const { name, args } = toolDetails(b);
+  return { name, args };
 }
 
 /** The call a tool result answers, found among the blocks around it, as one line. */

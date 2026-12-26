@@ -13,7 +13,7 @@ import type pg from 'pg';
 import { importFile } from '../src/cli/import-transcripts.ts';
 import { Doris, configFromEnv } from '../src/db/doris.ts';
 import { streamLoad, streamLoadConfigFromEnv } from '../src/db/stream-load.ts';
-import { Leases } from '../src/jobs/leases.ts';
+import { Leases } from '../src/db/leases.ts';
 import { judgeRisks, type RiskJudgeDeps } from '../src/jobs/risk-judgments.ts';
 import { runRules } from '../src/jobs/rules.ts';
 import type { JudgeModel } from '../src/semantics/judges/model.ts';

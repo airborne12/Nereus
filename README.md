@@ -6,6 +6,11 @@ web UI on top: search in Lucene or SQL with live tail, event patterns and event 
 map, saved searches, charts, dashboards and alerts, and session replay linked to backend traces. Its
 layout and interactions follow ClickStack (HyperDX).
 
+The live UI opens on **Agent trajectories**. Investigate a suspicious outcome, compare a
+failed run with a successful one, or trace a latency spike down to a tool and its caller.
+The [guided walkthrough (中文)](docs/trajectory-workflows.md) uses 12 synthetic tasks in
+disposable databases. It runs the importer, safety rules and application without a model key.
+
 In Greek myth Nereus is the Old Man of the Sea, husband of Doris. He knows everything, and whoever
 holds on to him gets the truth out of him: what observability is for.
 
@@ -17,7 +22,7 @@ the ones in `schema/`), and metrics other than gauges in Chart explorer.
 
 | Path | What |
 | --- | --- |
-| `schema/` | Doris DDL for logs, traces and the five metric tables; `apply.sh` creates them |
+| `schema/` | Doris DDL for telemetry, browser sessions and agent trajectories, applied by `apply.sh` |
 | `collector/config.yaml` | OTel Collector (contrib) config: OTLP in, `doris` exporter out |
 | `deploy/docker-compose.yaml` | Doris FE + BE, schema init, collector, telemetrygen |
 | `bench/otelgen.py` | Synthetic OTel data in the exact JSON the `doris` exporter sends |
@@ -27,7 +32,7 @@ the ones in `schema/`), and metrics other than gauges in Chart explorer.
 | `server/` | API service (TypeScript, Node 24): search compiler, SQL builder, HTTP API, auth |
 | `server/migrations/` | PostgreSQL schema for metadata, applied at start-up |
 | `Dockerfile` | API service and built web UI in one image |
-| `web/` | Search page (React + Vite): query bar with completion, histogram, results, details, trace waterfall |
+| `web/` | React + Vite UI for agent trajectories, telemetry search, session replay, charts and dashboards |
 
 The Compose stack defaults to Doris **4.1.5**. If you override `DORIS_VERSION`, use a release
 that supports both `search()` and the schema's `partition.retention_count` property.
@@ -228,7 +233,35 @@ Privacy and security:
 - Replays render the recorded DOM in rrweb's iframe sandbox without `allow-scripts`, so recorded
   scripts do not run. The viewer's browser does load the recorded page's images and styles.
 
-## Agent trajectories: importing Claude Code transcripts
+## Agent trajectories
+
+For a new installation or an upgrade, run `schema/apply.sh` before starting the new API.
+This creates `agent_reviews` alongside the existing agent tables. Give the API account
+`SELECT_PRIV` and `LOAD_PRIV` on this table. Review writes also use the service's existing
+PostgreSQL lease table. Keep review history when replacing a transcript. It has no automatic
+expiry, so apply your retention policy to the reviewers' notes and identities separately.
+
+### Try the walkthrough
+
+Use Node 24, a development Doris instance with Stream Load and a PostgreSQL account that can
+create databases. Set the connection variables for your environment. Both database accounts
+must be able to create and drop the temporary databases.
+
+```bash
+npm --prefix server ci
+npm --prefix web ci
+npm --prefix web run build
+DORIS_HOST=127.0.0.1 DORIS_PORT=9030 DORIS_BE_HTTP_URL=http://127.0.0.1:8040 \
+  META_ADMIN_URL=postgres://postgres@127.0.0.1:5732/postgres npm --prefix server run demo:trajectories
+```
+
+Open the loopback URL it prints and set up a temporary admin. Start with **Fix partial refund
+rounding**. The tests passed after the agent edited the assertion. Follow the safety flag to
+step 2 and compare it with the original request. Ctrl+C drops the demo databases. Set
+`DEMO_PORT` to choose a port. This demo runs the built app with real queries and synthetic
+transcripts. The separate static Search demo is unchanged.
+
+### Importing Claude Code transcripts
 
 Create the agent tables (`schema/apply.sh` applies `schema/003_agent_tables.sql`; `-a` sets their
 retention in days, 365 by default), then import transcripts:
@@ -238,9 +271,14 @@ retention in days, 365 by default), then import transcripts:
       node src/cli/import-transcripts.ts ~/.claude/projects
 
 Each `<session>.jsonl` becomes a main session; files under `<session>/subagents/` become its
-sub-agent sessions. A file is imported again only when its size or modification time changed
-(`--force` imports regardless). The importer should use its own Doris account that can only load
-the agent tables:
+sub-agent sessions. The importer checks file metadata across the entire tree, including child
+metadata files, to skip unchanged captures. Use `--force` to read them again. The first import
+after upgrading refreshes older cursors. Reimport the original files to recover repeated message
+occurrences and distinguish missing timing or token usage from zero, then rerun the safety rules.
+Reviews follow a content revision of the tree. A changed capture invalidates the previous
+decision, lesson and training approval. Copying unchanged files preserves them.
+
+Use a separate Doris account with read and load privileges on the import tables.
 
     GRANT LOAD_PRIV ON otel.agent_sessions TO 'nereus_import'@'%';
     -- likewise agent_events, agent_messages, agent_contexts, agent_prompts; plus SELECT_PRIV on them
@@ -333,17 +371,30 @@ do not judge the same rule.
 
 ### Agent trajectory API
 
-Routes under `/api/agents/` (any signed-in user or API key; the Judges writes and tries are for
-admins). Every answer carries the statements that ran (`sql`: title and text) and `elapsedMs`; a
-query error answers 400.
+Signed-in users and API keys can read the agent routes. Only admins can publish task reviews
+or write and try judges. Query responses include the SQL that ran and `elapsedMs`. Invalid
+queries return 400.
 
 | Route | Answers |
 | --- | --- |
+| `GET /api/agents/overview?from=&to=&view=&offset=&q=&model=&version=&prompt=` | Counts, version/prompt regression cohorts, ten main sessions with automated triage + human outcomes, and (in `lessons`/`training`) task pairs and active agent memories |
+| `GET /api/agents/runtime?from=&to=&sort=&model=&version=&prompt=` | Totals (including prefix-cache hit %, TTFT p95 and estimated USD cost), 24 time buckets, per-tool reliability breakdown and up to 20 calls by `tool`, `model`, `tokens`, `errors` or `cache` |
+| `GET /api/agents/telemetry?traces=id1,id2` | Correlated backend microservice spans (`otel_traces`) and logs (`otel_logs`) in the same Doris database for agent events carrying a `trace_id` |
+| `GET /api/agents/sessions/<root>/context-loss?q=` | Paper 3.3.1 compaction amnesia check: dropped context blocks (`rel = 'out'`), whether a searched constraint survived in the summary, and repeated lookups caused by context eviction |
+| `POST /api/ingest/agents` | Live HTTP trajectory ingestion (`format: 'claude-jsonl' \| 'neutral'`), authorised by a `nereus_ingest_…` key or API key |
+| `POST /api/agents/mcp` | Read-only MCP JSON-RPC endpoint exposing `trajectory_search` and `trajectory_read` for live agents |
+| `GET /api/agents/memories/<agent>/<scope>/<name>` | One captured agent memory with its versions, read/write events and incremental validity fold history |
+| `GET /api/agents/sessions/<root>/signals` | Examples of failed tools with any later success, recorded step violations, safety flags and the final model step |
+| `GET /api/agents/sessions/<root>/reviews` | Latest 50 reviews including earlier captures. `same_source` marks whether their evidence still applies |
+| `POST /api/agents/sessions/<root>/reviews` | Append a decision with `{sourceVersion,previous,outcome,evidence,reason,taskKey?,lesson?,training}`. Use the main row's `source_version` and `review_id` (initially null). Evidence is `{session,seq}` of a model call. Only `unknown` without a lesson may use null evidence. Stale or concurrent submissions return 409 |
+| `GET /api/agents/sessions/<branch>/timeline?turn=&offset=&focus=` | Up to 200 requests and tools in a turn, with the results present in the next request. `focus` selects the page containing an event sequence number |
 | `GET /api/agents/sessions\|steps\|messages\|risks?from=&to=&q=&f=&sort=&dir=&limit=&offset=` | One page of rows (100 by default) and the total. `q`: every word must match, quotes make a phrase. `f=column:op:value`, repeatable, op one of `eq ne lt le gt ge contains`; `limit` at most 1000 |
 | the same with `format=csv` | Every matching row as CSV: at most 200,000 rows and 128 MiB of text, otherwise 400. Free text that a spreadsheet would run as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) gets a leading apostrophe |
 | the same with `format=csv&size=1` | The number of rows of that export, its first five rows, and its SQL |
 | `GET /api/agents/sessions?...&format=jsonl` | The matching sessions and their sub-agents as conversations, one JSON line per stretch between compactions; at most 128 MiB of text, otherwise 400 |
 | `GET /api/agents/sessions?...&format=jsonl&size=1` | Size of that export, a preview of three sessions, and its SQL |
+| `GET /api/agents/sessions?...&format=training` | Curated RFT/SFT conversations (`curation=approved\|auto_clean`, optional `thinking=1`, `subagents=1`, `redact=1`), split at compactions, with provenance and message-level `assistant_mask` |
+| `GET /api/agents/sessions?...&format=dpo` | Paired DPO preference JSONL (`chosen` vs `rejected` continuations sharing a task key or prompt, optional `thinking=1`, `redact=1`, `curation=approved\|auto_clean`) |
 | `GET /api/agents/sessions/<id>` | The session tree, one row per turn, the marks (calls that started a sub-agent and compactions first, then failed and repeated calls; at most 2,000, with `marksCut` saying when there were more), the risks the safety rules found in the tree (at most 500, with `risksCut`) and the rules that found them, and every step when the tree has at most 40 |
 | `GET /api/agents/sessions/<id>/turns/<n>` and `.../turns/<n>/steps?offset=` | A turn's input and final answer; 100 of its steps |
 | `GET /api/agents/sessions/<id>/steps/<seq>?inputOffset=` | A model call: its input (100 blocks at a time, latest first), output, tool results and prompt |
@@ -389,13 +440,26 @@ model wrote them.
 
 ### Agent trajectory pages
 
-The app opens on **Agent trajectories**, an area of the navigation with four table pages:
+**Overview** (`/` or `/agents/overview`) starts with three questions.
+
+- **Investigate** shows the original task and final reply beside the review queue. A tool
+  error, a rule match or a judge's verdict is a lead. Select the step that explains the
+  outcome, then use **Review task** to record success, failure or uncertainty and a reason.
+- **Learn** searches reusable lessons and pairs the latest success and failure for each
+  explicit task key. **Training set** includes only main conversations approved in their
+  latest valid successful review. Clear the checkbox and save another review to withdraw approval.
+- **Runtime** shows calls by start time, with coverage for latency and token measurements.
+  Click a bucket to narrow the range or a call to inspect the turn's **Timeline**. The
+  last result among siblings used by the next request is a local waiting point. Inferred
+  contexts and missing timings are labelled.
+
+The four table pages remain available for custom queries.
 
 - **Sessions** (`/agents/sessions`): one row per session tree. Tick two rows to compare them. The
   Risks column counts the safety risks of the tree; the count names the rules and opens the first risk.
 - **Steps** (`/agents/steps`): one row per model call with the tool calls it issued.
 - **Messages** (`/agents/messages`): one row per content block with its role.
-- **Risks** (`/agents/risks`): one row per place where a session broke a safety rule.
+- **Risks** (`/agents/risks`): one row per match of a safety rule, with the recorded verdict when available.
 
 Every table page has one time range (the past 1 hour, 24 hours, 7 days or 30 days, or a custom
 range), one search over the row's own text, conditions added with **Add filter**, a sort by any
@@ -444,7 +508,7 @@ step, and opens the step in its session. Members see the judges; the actions tha
 tokens are disabled for them, with the reason, and the server refuses them.
 
 Browser tests of these pages: `cd web && npm run build && node --test e2e/agents.e2e.ts
-e2e/sequences.e2e.ts e2e/risks.e2e.ts e2e/judges.e2e.ts`. They create and drop their own Doris database and need `DORIS_BE_HTTP_URL` and a PostgreSQL for the
+e2e/overview.e2e.ts e2e/sequences.e2e.ts e2e/risks.e2e.ts e2e/judges.e2e.ts`. They create and drop their own Doris database and need `DORIS_BE_HTTP_URL` and a PostgreSQL for the
 metadata database, as the server's Doris tests do.
 
 Times of the session page on a large session, taken in headless Chromium against a running
@@ -509,13 +573,14 @@ throughput is far below a release build and only shows the pipeline works.
 
 Deployment checklist:
 
-- **A Doris user for the service that can only read telemetry.** The service also writes session
-  rows. The server test suite passes with exactly these privileges:
+- **A dedicated Doris user for the service.** Give it read access to telemetry and permission
+  to write browser sessions and task reviews.
 
   ```sql
   CREATE USER 'nereus'@'%' IDENTIFIED BY '<password>';
   GRANT SELECT_PRIV ON otel.* TO 'nereus'@'%';
   GRANT LOAD_PRIV ON otel.rum_sessions TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_reviews TO 'nereus'@'%';
   -- Optional second layer: refuse table functions that reach other hosts, and exports.
   CREATE SQL_BLOCK_RULE nereus_no_external PROPERTIES (
     'sql' = '(?i)\\b(http|s3|hdfs|local)\\s*\\(|\\binto\\s+outfile\\b', 'global' = 'false', 'enable' = 'true');

@@ -32,6 +32,8 @@ export interface PageDef {
   search: string;
   defaultSort: string;
   columns: ColumnDef[];
+  /** The time range the page opens on, when not the past 7 days. */
+  defaultRange?: '1h' | '24h' | '7d' | '30d';
 }
 
 const col = (name: string, label: string, kind: CellKind, shown: boolean, values?: readonly string[]): ColumnDef =>
@@ -46,10 +48,13 @@ export const SESSIONS: PageDef = {
   columns: [
     col('last_event_at', 'Last activity', 'time', true),
     col('title', 'Session', 'text', true),
-    col('tool_errors', 'Errors', 'count', true),
+    col('outcome', 'Task outcome', 'enum', true, ['unreviewed', 'unknown', 'failed', 'success', 'outdated']),
+    col('tool_errors', 'Tool errors', 'count', true),
     col('safety_risks', 'Risks', 'count', true),
     col('first_input', 'First input', 'text', true),
-    col('last_output', 'Last output', 'text', true),
+    col('last_output', 'Last output', 'text', false),
+    col('task_key', 'Task key', 'text', false),
+    col('training', 'Training approval', 'number', false),
     col('turns', 'Turns', 'number', true),
     col('steps', 'Steps', 'number', true),
     col('tokens', 'Tokens', 'tokens', true),
@@ -58,7 +63,9 @@ export const SESSIONS: PageDef = {
     col('subagents', 'Sub-agents', 'count', false),
     col('compactions', 'Compactions', 'count', false),
     col('peak_ctx_tokens', 'Peak context', 'tokens', false),
+    col('cache_pct', 'Cache hit', 'percent', false),
     col('model', 'Model', 'enum', false),
+    col('prompt_hash', 'Prompt hash', 'text', false),
     col('user_id', 'User', 'enum', false),
   ],
 };
@@ -74,7 +81,7 @@ export const STEPS: PageDef = {
     col('turn', 'Turn', 'number', true),
     col('step', 'Step', 'number', true),
     col('calls', 'Tool calls', 'text', true),
-    col('status', 'Status', 'enum', true, STATUS),
+    col('status', 'Tool status', 'enum', true, [...STATUS, 'pending', 'none']),
     col('output', 'Output', 'text', true),
     col('ctx_tokens', 'Context', 'tokens', true),
     col('duration_us', 'Latency', 'duration', true),
@@ -85,7 +92,7 @@ export const STEPS: PageDef = {
     col('ctx_change', 'Context change', 'enum', false, ['fresh', 'append', 'truncate', 'compact']),
     col('cache_pct', 'Cache hit', 'percent', false),
     col('output_tokens', 'Output tokens', 'tokens', false),
-    col('tool_us', 'Tool time', 'duration', false),
+    col('tool_us', 'Longest tool', 'duration', false),
     col('retries', 'Retries', 'count', false),
     col('model', 'Model', 'enum', false),
   ],
@@ -112,7 +119,7 @@ export const MESSAGES: PageDef = {
 
 export const RISKS: PageDef = {
   name: 'risks', label: 'Risks', noun: 'risk', defaultSort: 'ts',
-  unit: 'One row per safety risk: a place where a session broke a safety rule.',
+  unit: 'Each row is a rule match. Open it to check the sequence and any judgment.',
   search: 'Search rules and what happened',
   columns: [
     col('ts', 'Time', 'time', true),
@@ -126,7 +133,35 @@ export const RISKS: PageDef = {
   ],
 };
 
-export const PAGES: Record<TableName, PageDef> = { sessions: SESSIONS, steps: STEPS, messages: MESSAGES, risks: RISKS };
+export const MEMORIES: PageDef = {
+  name: 'memories', label: 'Memories', noun: 'memory', defaultSort: 'updated_at', defaultRange: '30d',
+  unit: 'One row per memory an agent keeps, at its latest version.',
+  search: 'Search names, descriptions and contents',
+  columns: [
+    col('updated_at', 'Updated', 'time', true),
+    col('agent', 'Agent', 'enum', true, ['claude-code', 'gemini-cli']),
+    col('scope', 'Scope', 'text', true),
+    { ...col('name', 'Memory', 'text', true), fill: true },
+    col('kind', 'Kind', 'enum', true),
+    col('still_valid', 'Still valid', 'enum', true, ['holds', 'doubt', 'outdated', 'unjudged', 'unused', 'unrecorded']),
+    col('source_session_id', 'Source session', 'text', true),
+    col('description', 'Description', 'text', false),
+    col('source_kind', 'Source', 'enum', false, ['recorded', 'inferred', 'none']),
+    col('source_score', 'Share of words', 'number', false),
+    col('format', 'Format', 'enum', false, ['claude-auto-memory', 'gemini-md']),
+    col('captured_at', 'Captured', 'time', false),
+  ],
+};
+
+export const PAGES: Record<TableName, PageDef> = { sessions: SESSIONS, steps: STEPS, messages: MESSAGES, risks: RISKS, memories: MEMORIES };
+/** The pages of sessions, which a narrow page offers as its siblings. */
+export const SESSION_PAGES: readonly PageDef[] = [SESSIONS, STEPS, MESSAGES, RISKS];
+
+/** What keeps the rows of a page apart: a memory by its key, else a session with the row's number. */
+export function rowKey(def: PageDef, row: Row): string {
+  if (def.name === 'memories') return [row.agent, row.scope, row.name].map(text).join('\n');
+  return `${text(row.session_id)}:${text(def.name === 'steps' ? row.seq : def.name === 'messages' ? row.msg_seq : '')}`;
+}
 
 export const columnOf = (def: PageDef, name: string): ColumnDef | undefined => def.columns.find((c) => c.name === name);
 

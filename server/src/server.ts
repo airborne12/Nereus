@@ -40,10 +40,13 @@ import {
 import { Doris, configFromEnv } from './db/doris.ts';
 import { type AuthContext, authRoutes, authenticate } from './control/auth/http.ts';
 import { type IngestLimits, IngestKeys, rumRoutes } from './rum/http.ts';
+import { agentIngestRoute } from './api/agents/ingest.ts';
 import { agentRoutes } from './api/agents/routes.ts';
+import type { Load } from './semantics/ingest/writer.ts';
+import { Leases, type LeaseStore } from './db/leases.ts';
 import type { JudgeAccess } from './api/agents/judges.ts';
 import { JudgeStore } from './control/judges/store.ts';
-import { claudeClient, claudeJudge } from './semantics/judges/model.ts';
+import { modelsFromEnv } from './semantics/judges/providers.ts';
 import { AuthError, AuthStore } from './control/auth/store.ts';
 import { metaPoolFromEnv, migrate } from './db/meta.ts';
 
@@ -64,6 +67,10 @@ export interface AppOptions {
   webDir?: string;
   /** The judges' store and model; without them the Judges routes answer 503. */
   judges?: JudgeAccess;
+  /** A separate lease holder for each task review. Read-only deployments can omit this. */
+  reviewLease?: () => LeaseStore;
+  /** Optional Stream Load writer override for live trajectory HTTP ingestion tests. */
+  agentLoad?: Load;
 }
 
 const MIME: Record<string, string> = {
@@ -122,11 +129,12 @@ export function sourcesFor(db: string): Record<string, Source> {
   };
 }
 
-export function createApp({ doris, db, auth, content, ingestKeys, ingestLimits, fetchImpl, webDir, judges }: AppOptions): Server {
+export function createApp({ doris, db, auth, content, ingestKeys, ingestLimits, fetchImpl, webDir, judges, reviewLease, agentLoad }: AppOptions): Server {
   const account = authRoutes(auth, send);
   const rum = rumRoutes({ doris, keys: ingestKeys, source: rumSource(db), send, limits: ingestLimits });
+  const agentIngest = agentIngestRoute({ doris, db, auth, keys: ingestKeys, send, load: agentLoad });
   const contentApi = contentRoutes(content, send, fetchImpl);
-  const agents = agentRoutes({ doris, db, send, judges });
+  const agents = agentRoutes({ doris, db, send, judges, reviewLease });
   const sources = sourcesFor(db);
   const sourceParam = (url: URL): Source => {
     const name = param(url, 'source')!;
@@ -178,8 +186,9 @@ export function createApp({ doris, db, auth, content, ingestKeys, ingestLimits, 
       if (req.method !== 'GET' || !webDir) return send(res, 404, { error: 'not found' });
       return serveStatic(webDir, path, res);
     }
-    // Browser SDK ingestion: authorised by an ingestion key only, never by a session cookie.
+    // Browser SDK and live agent trajectory ingestion: authorised by ingestion key (or API key on /api/ingest/agents).
     if (path === '/api/ingest/sessions') return rum.ingest(req, res);
+    if (path === '/api/ingest/agents') return agentIngest(req, res);
     if (path.startsWith('/api/auth/')) {
       if (await account.handlePublic(req, res, path)) return;
       return send(res, 404, { error: 'not found' });
@@ -309,9 +318,9 @@ if (import.meta.main) {
   const content = new ContentStore(meta);
   const db = process.env.DORIS_DB ?? 'otel';
   new AlertRunner({ store: content, doris, sources: sourcesFor(db), baseUrl: process.env.PUBLIC_URL ?? null }).start();
-  // The model's key comes from the environment (ANTHROPIC_API_KEY), as the SDK reads it.
-  const judges = { store: new JudgeStore(meta), model: claudeJudge(claudeClient()) };
-  createApp({ doris, db, auth, content, ingestKeys: new IngestKeys(meta), webDir, judges }).listen(port, () => {
+  // The models' keys come from the environment: ANTHROPIC_API_KEY for Claude, GEMINI_API_KEY for Gemini.
+  const judges = { store: new JudgeStore(meta), model: modelsFromEnv(process.env).judge };
+  createApp({ doris, db, auth, content, ingestKeys: new IngestKeys(meta), webDir, judges, reviewLease: () => new Leases(meta) }).listen(port, () => {
     console.log(`nereus server listening on :${port}`);
   });
 }

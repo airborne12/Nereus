@@ -11,11 +11,11 @@ test('session ids: refused before they reach SQL', () => {
 });
 
 test('the tree carries what a session is called by and what it ended with', () => {
-  assert.match(treeSql('otel', 'm').sql, /'?safety_risks, first_input, last_output\nFROM otel\.agent_sessions/);
+  assert.match(treeSql('otel', 'm').sql, /s\.safety_risks, s\.first_input, s\.last_output,[\s\S]+AS outcome,[\s\S]+FROM otel\.agent_sessions/);
 });
 
 test('the tree of any branch is the tree of its root', () => {
-  assert.match(treeSql('otel', 'agent-1').sql, /WHERE root_id = \(SELECT root_id FROM otel\.agent_sessions WHERE session_id = 'agent-1'\)/);
+  assert.match(treeSql('otel', 'agent-1').sql, /WHERE s\.root_id = \(SELECT root_id FROM otel\.agent_sessions WHERE session_id = 'agent-1'\)/);
 });
 
 test('turns: one row per branch and turn; a closed turn shows its tool chain', () => {

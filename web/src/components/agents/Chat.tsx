@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react';
-import { type Block, bubbles, callLine, callOf, clamp, groups, type Speaker } from '../../lib/agents/chat.ts';
-import { clock, duration } from '../../lib/agents/format.ts';
+import { type Block, bubbles, callLine, clamp, groups, type Speaker, toolDetails } from '../../lib/agents/chat.ts';
+import { clock, elapsed } from '../../lib/agents/format.ts';
 
 const NAME: Record<Speaker, string> = { user: 'User', assistant: 'Assistant', tool: 'Tool', agent: 'Sub-agent', system: 'System', summary: 'Summary', attachment: 'Attachment' };
 
@@ -26,6 +26,21 @@ export function LongText({ block, as = 'p' }: { block: Block; as?: 'p' | 'pre' }
       )}
     </>
   );
+}
+
+function ToolUse({ block }: { block: Block }) {
+  const call = toolDetails(block);
+  return <>
+    <p className="ag-call"><span>Tool call</span><code>{call.name}{call.args ? ` ${call.args}` : ''}</code></p>
+    {call.edit && <div className="ag-edit" aria-label="Requested replacement" role="group">
+      <div><span>Before</span><pre>{call.edit.before || <em>Empty string</em>}</pre></div>
+      <div><span>After</span><pre>{call.edit.after || <em>Empty string</em>}</pre></div>
+    </div>}
+    {call.raw && <details className="ag-arguments">
+      <summary>Arguments{block.chars > block.text.length && ' (partial)'}</summary>
+      <pre>{call.raw}</pre>
+    </details>}
+  </>;
 }
 
 /** One speaker's turn to talk: the avatar, the name, the time, and the bubbles. */
@@ -91,10 +106,7 @@ export function Thread({ blocks, around, extra, agentName }: Props) {
               {bubbles(g.parts).map((parts) => (
                 <div className="ag-bub" key={parts[0]!.seq}>
                   {parts.map((b) => {
-                    if (b.kind === 'tool_use') {
-                      const c = callOf(b);
-                      return <p className="ag-call" key={b.seq}><span>Tool call</span><code>{c.name}{c.args ? ` ${c.args}` : ''}</code></p>;
-                    }
+                    if (b.kind === 'tool_use') return <ToolUse key={b.seq} block={b} />;
                     if (b.kind === 'thinking') return <p className="ag-think" key={b.seq}>{b.text}</p>;
                     return <LongText key={b.seq} block={b} />;
                   })}
@@ -112,7 +124,7 @@ export function Thread({ blocks, around, extra, agentName }: Props) {
               <div className={`ag-bub${b.failed ? ' bad' : ''}`} key={b.seq}>
                 <p className="ag-sig">
                   <code>{callLine(b, all)}</code>
-                  <span>{b.failed ? <b className="bad">failed</b> : 'ok'}{b.call ? ` · ${duration(b.call.durationUs)}` : ''}</span>
+                  <span>{b.failed ? <b className="bad">failed</b> : 'ok'}{b.call ? ` · ${elapsed(b.call.durationUs)}` : ''}</span>
                 </p>
                 <LongText block={b} as="pre" />
                 {extra?.(b)}

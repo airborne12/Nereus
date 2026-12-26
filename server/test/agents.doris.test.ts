@@ -3,13 +3,15 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { importFile } from '../src/cli/import-transcripts.ts';
 import { Doris, configFromEnv } from '../src/db/doris.ts';
 import { streamLoad, streamLoadConfigFromEnv } from '../src/db/stream-load.ts';
+import { treeSql } from '../src/semantics/trajectory/session.ts';
+import { historySql, saveReviewSql } from '../src/semantics/trajectory/reviews.ts';
 import type { Load } from '../src/semantics/ingest/writer.ts';
 import { AGENT_FILE_ID, MAIN_ID, writeFixture } from './fixtures/claude-transcript.ts';
 import { applySchemaFile } from './schema-helper.ts';
@@ -100,4 +102,31 @@ test('after the tables are emptied, a forced import loads the rows again', { ski
   await importFile(main, { doris, db, load, force: true });
   const [e] = await doris.query(`SELECT count(*) AS n FROM ${db}.agent_events`);
   assert.equal(Number(e!.n), 17);
+});
+
+test('a review survives a metadata-only copy and expires when just a child response changes', { skip: !enabled }, async () => {
+  const session = async () => (await doris.query(treeSql(db, MAIN_ID).sql)).find((r) => r.session_id === MAIN_ID)!;
+  const version = String((await session()).source_version);
+  const review = randomUUID();
+  await doris.query(saveReviewSql(db, MAIN_ID, review, 'reviewer@example.com', {
+    sourceVersion: version, previous: null, outcome: 'success', evidence: { session: AGENT_FILE_ID, seq: 2 },
+    training: true, reason: 'Reviewed the helper result', lesson: 'Check the helper', taskKey: 'clock',
+  }));
+  const child = join(dir, MAIN_ID, 'subagents', AGENT_FILE_ID + '.jsonl');
+  const old = readFileSync(child, 'utf8');
+  writeFileSync(child, old);
+  await importFile(main, { doris, db, load, force: true });
+  const same = await session();
+  assert.deepEqual([same.source_version, same.outcome, Number(same.training)], [version, 'success', 1]);
+  writeFileSync(child, old.replace('Found src/clock.py', 'Found src/other.py'));
+  assert.equal((await importFile(main, { doris, db, load })).status, 'imported');
+  const changed = await session();
+  assert.notEqual(changed.source_version, version);
+  assert.deepEqual([changed.outcome, Number(changed.training), changed.lesson, changed.evidence_seq], ['outdated', 0, null, null]);
+  assert.equal((await doris.query(historySql(db, MAIN_ID).sql))[0]!.review_id, review);
+
+  const clashing = join(dir, AGENT_FILE_ID + '.jsonl');
+  writeFileSync(clashing, old);
+  await assert.rejects(importFile(clashing, { doris, db, load }), /already in tree/);
+  assert.equal((await session()).source_version, changed.source_version);
 });

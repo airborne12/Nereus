@@ -3,7 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { Root } from './Root.tsx';
 import './styles.css';
 import './agents.css';
+import './overview.css';
 import './judges.css';
+import './memories.css';
 
 function render() {
   createRoot(document.getElementById('root')!).render(

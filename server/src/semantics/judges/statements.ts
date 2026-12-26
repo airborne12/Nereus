@@ -166,9 +166,9 @@ function stepCondition(steps: readonly StepRef[]): string {
 
 /**
  * What the model reads for each of some steps: the user's request of the turn, and the model calls
- * and tool calls near the judged one, each with its text, arguments and tool results. A text said
- * before is stored once under the first event that said it, so a block is also found by the
- * event's own `msg_seq` and `result_msg`.
+ * and tool calls near the judged one, each with its text, arguments and tool results. Legacy
+ * imports can share a block across repeated occurrences. Also match the event's own message
+ * and result references so these captures remain readable before their first reimport.
  */
 export function readsSql(db: string, reads: Reads, steps: readonly StepRef[]): Statement {
   return {

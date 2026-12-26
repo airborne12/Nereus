@@ -49,10 +49,12 @@ test('a turn with two parallel tool calls, their results and an answer (inferred
   assert.equal(n.toolCallSeqs.get('t2'), 4);
 });
 
-test('the same text twice is one block; two identical tool calls are two', () => {
+test('repeated text and tool calls keep both occurrences and share only the content hash', () => {
   const n = run([ask('u1', 'ok', 0), ask('u2', 'ok', 5),
     call(6, [use('a1', 't1', 'Read', { file_path: 'a' }, 6), use('a1', 't2', 'Read', { file_path: 'a' }, 6)])]);
-  assert.deepEqual(n.events.filter((e) => e.kind === 'user_input').map((e) => e.msg_seq), [1, 1]);
+  assert.deepEqual(n.events.filter((e) => e.kind === 'user_input').map((e) => e.msg_seq), [1, 2]);
+  assert.equal(n.messages[0]!.content_hash, n.messages[1]!.content_hash);
+  assert.deepEqual(ctx(n, 3), [['in', 0, 1, 2]]);
   assert.equal(n.messages.filter((m) => m.kind === 'tool_use').length, 2);
 });
 
@@ -138,6 +140,59 @@ test('a context built on an unknown base or an unresolved message stays inexact 
   assert.deepEqual([2, 4, 5, 6].map((s) => ev(n, s).ctx_exact), [false, false, false, false]);
 });
 
+test('missing prefix slots never shift a tail into an earlier request position', () => {
+  const n = run([
+    ask('u', 'first', 0),
+    call(1, [said('a', 'one', 1)], delta('r1', null, 0, [['u']])),
+    call(2, [said('b', 'two', 2)], delta('r2', 'r1', 3, [['a']])),
+    call(3, [said('c', 'three', 3)], delta('r3', 'r2', 2, [])),
+    // A different request branches from r2. Only the known first slot survives.
+    call(4, [said('d', 'four', 4)], delta('r4', 'r2', 1, [['c']])),
+    call(5, [said('e', 'five', 5)], delta('r5', 'r2', 4, [])),
+  ]);
+  assert.deepEqual(n.events.slice(1).map((e) => [e.ctx_msgs, e.ctx_exact]),
+    [[1, true], [2, false], [1, false], [2, true], [2, false]]);
+  assert.deepEqual(ctx(n, 4).filter(([rel]) => rel === 'in'), [['in', 0, 1, 1]]);
+  assert.deepEqual(ctx(n, 6).filter(([rel]) => rel === 'in'), [['in', 0, 1, 2]]);
+});
+
+test('a missing message in a retained prefix cannot be filled from a future event', () => {
+  const n = run([
+    call(1, [said('a', 'later', 1)], delta('r1', null, 0, [['a']])),
+    call(2, [said('b', 'next', 2)], delta('r2', 'r1', 1, [])),
+  ]);
+  assert.deepEqual(n.events.map((e) => [e.ctx_msgs, e.ctx_exact]), [[0, false], [0, false]]);
+});
+
+test('incremental ranges match full reconstruction across appends, forks, truncation and compaction', () => {
+  // Each request adds one new message. Keep a plain copy of each input for comparison.
+  const rows: CaptureRecord[] = [ask('m0', 'start', 0)];
+  const inputs: number[][] = [[]];
+  for (let i = 1; i <= 120; i++) {
+    const compact = i % 29 === 0;
+    if (compact) rows.push({ type: 'compaction', ts: t(i), trigger: 'auto', preTokens: 100, postTokens: 10 });
+    const base = compact ? 0 : i % 11 === 0 ? i - 4 : i - 1;
+    const old = inputs[base]!;
+    const keep = i % 7 === 0 ? Math.floor(old.length / 2) : old.length;
+    inputs.push([...old.slice(0, keep), i]);
+    rows.push(call(i, [said('m' + i, 'ok', i)], delta('r' + i, base ? 'r' + base : null, keep, [['m' + (i - 1)]])));
+  }
+  const n = run(rows);
+  const models = n.events.filter((e) => e.kind === 'llm_call');
+  assert.equal(models.length, inputs.length - 1);
+  models.forEach((e, i) => {
+    const expand = (rel: 'in' | 'out') => n.contexts.filter((r) => r.seq === e.seq && r.rel === rel)
+      .flatMap((r) => Array.from({ length: r.to_msg - r.from_msg + 1 }, (_, k) => r.from_msg + k));
+    const before = inputs[i]!;
+    const now = inputs[i + 1]!;
+    let prefix = 0;
+    while (prefix < before.length && before[prefix] === now[prefix]) prefix++;
+    assert.deepEqual([e.ctx_prefix, e.ctx_msgs, e.ctx_exact], [prefix, now.length, true]);
+    assert.deepEqual(expand('in'), now, 'input of request ' + (i + 1));
+    assert.deepEqual(expand('out'), before.filter((m) => !now.includes(m)), 'dropped from request ' + (i + 1));
+  });
+});
+
 test('a model call names its first text block, also when it thought first or said the same before', () => {
   const think = (apiMsg: string, sec: number) => blk('assistant', 'thinking', apiMsg, '', sec);
   const n = run([
@@ -152,5 +207,33 @@ test('a model call names its first text block, also when it thought first or sai
   const calls = n.events.filter((e) => e.kind === 'llm_call');
   const kindOf = (m: number | null) => n.messages.find((x) => x.msg_seq === m)?.kind;
   assert.deepEqual(calls.map((e) => kindOf(e.msg_seq)), ['text', 'text', 'thinking']);
-  assert.equal(calls[1]!.msg_seq, calls[0]!.msg_seq, 'the repeated text is the block stored the first time');
+  assert.notEqual(calls[1]!.msg_seq, calls[0]!.msg_seq);
+  assert.deepEqual(n.messages.filter((m) => m.text === 'Done.').map((m) => m.event_seq), [2, 4]);
+});
+
+test('simultaneous calls are siblings and a result timestamp before its request has unknown latency', () => {
+  const args = { file_path: 'a' };
+  const n = run([
+    ask('u1', 'read', 0),
+    call(1, [use('a', 't1', 'Read', args, 1), use('a', 't2', 'Read', args, 1)]),
+    input(result('res1', 't1', 'bad clock', 1)),
+    input(result('res2', 't2', 'ok', 3)),
+    call(4, [use('b', 't3', 'Read', args, 4)]),
+  ]);
+  assert.deepEqual([3, 4, 6].map((s) => ev(n, s).repeat_of), [null, null, 3]);
+  assert.equal(ev(n, 3).duration_us, null);
+  assert.equal(ev(n, 4).duration_us, 1_000_000);
+});
+
+test('a request retaining more messages than its recorded base cannot be exact', () => {
+  const n = run([ask('u', 'read', 0), call(1, [said('a', 'one', 2)], delta('r1', null, 0, [['u']])),
+    call(3, [said('b', 'two', 4)], delta('r2', 'r1', 2, [['a']]))]);
+  assert.equal(ev(n, 3).ctx_exact, false);
+});
+
+test('a resolved request reference still needs an actual message to count as exact', () => {
+  const n = run([call(1, [said('a', 'reply', 1)], delta('r1', null, 0, [['absent']]))]);
+  assert.equal(ev(n, 1).ctx_exact, false);
+  const fragmented = Array.from({ length: 12000 }, (_, i) => 2 * i + 1);
+  assert.deepEqual(toRanges(fragmented), fragmented.map((m) => ({ from: m, to: m })));
 });

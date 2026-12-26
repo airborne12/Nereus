@@ -7,8 +7,15 @@ export type Row = Record<string, unknown>;
 /** One statement that ran, as the SQL dialog shows it. */
 export interface Statement { title: string; sql: string }
 export interface ColumnInfo { name: string; kind: 'text' | 'number' | 'time' }
-export type TableName = 'sessions' | 'steps' | 'messages' | 'risks';
-export type ExportFormat = 'csv' | 'jsonl';
+export type TableName = 'sessions' | 'steps' | 'messages' | 'risks' | 'memories';
+export type ExportFormat = 'csv' | 'jsonl' | 'training' | 'dpo';
+
+export interface ExportCurationOptions {
+  curation?: 'approved' | 'auto_clean';
+  thinking?: boolean;
+  subagents?: boolean;
+  redact?: boolean;
+}
 
 /** What a table page asks for: a time range in epoch ms, search text, conditions `column:op:value`, sort and paging. */
 export interface TableQuery {
@@ -51,27 +58,31 @@ export interface ExportSize {
   elapsedMs: number;
 }
 
-function exportParams(q: TableQuery, format: ExportFormat): URLSearchParams {
+function exportParams(q: TableQuery, format: ExportFormat, opts?: ExportCurationOptions): URLSearchParams {
   const p = filterParams(q);
   p.set('format', format);
+  if (opts?.curation && opts.curation !== 'approved') p.set('curation', opts.curation);
+  if (opts?.thinking) p.set('thinking', '1');
+  if (opts?.subagents) p.set('subagents', '1');
+  if (opts?.redact) p.set('redact', '1');
   return p;
 }
 
-export function exportSize(page: TableName, q: TableQuery, format: ExportFormat, signal?: AbortSignal): Promise<ExportSize> {
-  const p = exportParams(q, format);
+export function exportSize(page: TableName, q: TableQuery, format: ExportFormat, signal?: AbortSignal, opts?: ExportCurationOptions): Promise<ExportSize> {
+  const p = exportParams(q, format, opts);
   p.set('size', '1');
   return getQuery<ExportSize>(`/api/agents/${page}`, p, signal);
 }
 
 /** Reads an export as a file with the name the server gave it. An export over its cap is refused with a message. */
-export async function exportFile(page: TableName, q: TableQuery, format: ExportFormat, signal?: AbortSignal): Promise<{ blob: Blob; name: string }> {
-  const res = await ensureOk(await fetch(`/api/agents/${page}?${exportParams(q, format)}`, { signal }));
-  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `agent-${page}.${format}`;
+export async function exportFile(page: TableName, q: TableQuery, format: ExportFormat, signal?: AbortSignal, opts?: ExportCurationOptions): Promise<{ blob: Blob; name: string }> {
+  const res = await ensureOk(await fetch(`/api/agents/${page}?${exportParams(q, format, opts)}`, { signal }));
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `agent-${page}.${format === 'csv' ? 'csv' : 'jsonl'}`;
   return { blob: await res.blob(), name };
 }
 
 const none = () => new URLSearchParams();
-const sessionPath = (id: string) => `/api/agents/sessions/${encodeURIComponent(id)}`;
+export const sessionPath = (id: string) => `/api/agents/sessions/${encodeURIComponent(id)}`;
 
 /** One event of a risk. `call` is the model call that issued a tool call. */
 export interface RiskStep { kind: 'call' | 'user' | 'reply' | 'compaction'; seq: number; call: number | null; turn: number; step: number; what: string; status: string; target: string }
@@ -101,6 +112,8 @@ export interface TreeAnswer {
   risksCut: boolean;
   /** The rules, sent when the tree has a risk. */
   rules: RuleInfo[];
+  /** The memories the sessions of the tree wrote. */
+  memories?: { agent: string; scope: string; name: string }[];
   /** Every light step row when the tree is small; null otherwise. */
   steps: Row[] | null;
   openAll: boolean;

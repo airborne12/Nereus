@@ -1,8 +1,10 @@
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../../api/agents.ts';
+import { Outcome } from '../../components/agents/Outcome.tsx';
+import { evidenceKey } from '../../lib/agents/overview.ts';
 import { LaneGraph } from '../../components/agents/LaneGraph.tsx';
 import { SqlDialog } from '../../components/agents/SqlDialog.tsx';
-import { type Cell, delta, FACTS, PAIRS_PAGE, type PlanRow, planRows, sideLane, type SideRow, toolsLabel } from '../../lib/agents/compare.ts';
+import { type Cell, delta, FACTS, factText, PAIRS_PAGE, type PlanRow, planRows, sideLane, type SideRow, toolsLabel } from '../../lib/agents/compare.ts';
 import { duration, plainLine, plural, text, tokens } from '../../lib/agents/format.ts';
 import { HEIGHT, indent } from '../../lib/agents/lane-draw.ts';
 import { buildTree, chain, type Tree } from '../../lib/agents/lanes.ts';
@@ -102,7 +104,7 @@ export function ComparePage({ search, go }: { search: string; go: Go }) {
   if (!data) return <div className="ag-spage"><header className="ag-shead"><div className="ag-stitle">{back}<h1>Compare sessions</h1></div></header><div className="empty">Loading…</div></div>;
 
   const scale = Math.max(data.a.scale, data.b.scale);
-  const here: From = { from: `/agents/compare${search}`, label: 'Compare' };
+  const here: From = { from: `/agents/compare${search}`, label: 'Compare', parent: from };
   const twist = (no: number) => {
     const opening = !open.has(no);
     setOpen((prev) => {
@@ -139,7 +141,16 @@ export function ComparePage({ search, go }: { search: string; go: Go }) {
     <div>
       <b className="ag-ab">{name}</b>
       <button type="button" className="ag-clink" onClick={() => go(sessionUrl(tree.main.sid, null), { state: here })}>{sessionName(tree.main.row)}</button>
-      <span className="ag-cend" title={text(tree.main.row.last_output)}>Last output: {plainLine(text(tree.main.row.last_output)).slice(0, 200)}</span>
+      <Outcome value={tree.main.row.outcome} />
+      {text(tree.main.row.reason) && <div className="rv-summary">
+        {evidenceKey(tree.main.row) && <button className="ov-link" onClick={() => go(sessionUrl(tree.main.sid, evidenceKey(tree.main.row)), { state: here })}>
+          {tree.main.row.evidence_session_id === tree.main.sid ? '' : 'Sub-agent · '}Step {text(tree.main.row.evidence_step)}
+        </button>}
+        <span className="ov-clip" title={text(tree.main.row.reason)}>{text(tree.main.row.reason)}</span>
+      </div>}
+      {text(tree.main.row.last_output) && <span className="ag-cend" title={text(tree.main.row.last_output)}>
+        <strong>Last output</strong> {plainLine(text(tree.main.row.last_output))}
+      </span>}
     </div>
   );
 
@@ -161,7 +172,7 @@ export function ComparePage({ search, go }: { search: string; go: Go }) {
                 <tr key={name}>
                   <td><b className="ag-ab">{name}</b></td>
                   <td><button type="button" className="ag-clink" title={`session_id ${tree.main.sid}`} onClick={() => go(sessionUrl(tree.main.sid, null), { state: here })}>{sessionName(tree.main.row)}</button></td>
-                  {FACTS.map((f) => <td key={f.label} className={f.kind === 'number' ? 'num' : f.kind === 'none' ? 'ag-time' : ''}>{f.show(f.value(tree.main.row))}</td>)}
+                  {FACTS.map((f) => <td key={f.label} className={f.kind === 'number' ? 'num' : f.kind === 'none' ? 'ag-time' : ''}>{factText(f, tree.main.row)}</td>)}
                 </tr>
               ))}
               <tr className="ag-delta">

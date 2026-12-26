@@ -6,7 +6,7 @@ import type { Row } from '../../api/agents.ts';
 import { num, text, timeOf } from './format.ts';
 import { parseSel, cutKey, stepKey, turnKey } from './select.ts';
 
-export interface ToolCall { seq: number; name: string; resource: string; failed: boolean; repeatOf: number | null; repeatVisible: boolean; durationUs: number }
+export interface ToolCall { seq: number; name: string; resource: string; failed: boolean; repeatOf: number | null; repeatVisible: boolean; durationUs: number | null }
 
 /** One model call with the tool calls it issued. */
 export interface Step {
@@ -19,7 +19,7 @@ export interface Step {
   /** Tokens of the request: the size of the context. */
   ctx: number;
   stop: string;
-  durationUs: number;
+  durationUs: number | null;
   tools: ToolCall[];
 }
 export interface Cut { sid: string; seq: number; turn: number }
@@ -119,7 +119,7 @@ export function buildTree(answer: { sessions: readonly Row[]; turns: readonly Ro
 
 const toolOf = (r: Row): ToolCall => ({
   seq: num(r.seq), name: text(r.name), resource: text(r.resource), failed: r.status === 'error',
-  repeatOf: r.repeat_of === null || r.repeat_of === undefined ? null : num(r.repeat_of), repeatVisible: num(r.repeat_visible) === 1, durationUs: num(r.duration_us),
+  repeatOf: r.repeat_of === null || r.repeat_of === undefined ? null : num(r.repeat_of), repeatVisible: num(r.repeat_visible) === 1, durationUs: r.duration_us == null ? null : num(r.duration_us),
 });
 
 /** The light step rows of one turn, in order, as steps with their tool calls and compactions. */
@@ -141,7 +141,7 @@ export function itemsOf(rows: readonly Row[]): Item[] {
       type: 'step',
       step: {
         sid: text(r.session_id), seq, no: num(r.step), turn: num(r.turn), ts: timeOf(r.ts), ctx: num(r.ctx_tokens), stop: text(r.stop_reason),
-        durationUs: num(r.duration_us), tools: calls.get(seq) ?? [],
+        durationUs: r.duration_us == null ? null : num(r.duration_us), tools: calls.get(seq) ?? [],
       },
     }];
   });
@@ -149,8 +149,9 @@ export function itemsOf(rows: readonly Row[]): Item[] {
 
 export const stepFailed = (s: Step): boolean => s.tools.some((t) => t.failed);
 export const stepRepeats = (s: Step): boolean => s.tools.some((t) => t.repeatOf !== null);
-/** Model time plus the time of the calls the step issued. */
-export const stepTotalUs = (s: Step): number => s.durationUs + s.tools.reduce((a, t) => a + t.durationUs, 0);
+/** All tools issued together start at the end of the model call. Pending calls have no end yet. */
+export const stepTotalUs = (s: Step): number | null => s.durationUs == null || s.tools.some((t) => t.durationUs == null)
+  ? null : s.durationUs + s.tools.reduce((a, t) => Math.max(a, t.durationUs ?? 0), 0);
 const stepsIn = (items: readonly Item[] | undefined): number => (items ?? []).filter((i) => i.type === 'step').length;
 
 /** The sub-agent branches a step started, in the order of their calls; a model call may start several at once. */

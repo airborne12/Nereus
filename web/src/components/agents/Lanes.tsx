@@ -1,5 +1,5 @@
 import { type CSSProperties, type KeyboardEvent, memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { duration, plainLine, plural, tokens } from '../../lib/agents/format.ts';
+import { duration, elapsed, plainLine, plural, tokens } from '../../lib/agents/format.ts';
 import { half, HEIGHT, indent, kindOf, rowTops, windowOf } from '../../lib/agents/lane-draw.ts';
 import { type Branch, chain, type LaneRow, stepFailed, stepLabel, stepRepeats, stepTotalUs, STEPS_PAGE, twistOf } from '../../lib/agents/lanes.ts';
 import { LaneGraph } from './LaneGraph.tsx';
@@ -100,7 +100,7 @@ function words(row: LaneRow, main: string, a: Actions): ReactNode {
           {stepRepeats(s) && <b className="warn">repeated</b>}
           {row.child && twist && <Twist open={row.open} label={plural(stepsOf(row.child), 'step')} onClick={() => a.onTwist(twist)} />}
         </span>
-        <span className="ag-td">{duration(stepTotalUs(s))}</span>
+        <span className="ag-td">{elapsed(stepTotalUs(s))}</span>
       </>
     );
   }

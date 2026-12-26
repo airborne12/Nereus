@@ -17,8 +17,8 @@ export function sha256(s: string): string {
 }
 
 /**
- * Identity of a content block: role, kind and canonical content (spec 6.2). A tool call or result
- * includes its call id, so two identical calls stay two blocks; plain text that repeats is one block.
+ * Fingerprint of role, kind and canonical content, including the call id for tools. Equal
+ * plain text can share a fingerprint. Its occurrences still have different message sequences.
  */
 export function blockHash(role: string, kind: string, text: string, payload: unknown, callId: string | null): string {
   const plain = (payload === null || payload === undefined) && callId === null;

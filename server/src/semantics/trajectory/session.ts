@@ -3,7 +3,9 @@
 
 import { CompileError, sqlString } from '../search/compile.ts';
 import { CTX_TOKENS } from './pages.ts';
-import type { Statement } from './query.ts';
+import { sessionId, type Statement } from './query.ts';
+import { REVIEW_FIELDS, reviewJoin, SOURCE_VERSION } from './reviews.ts';
+export { sessionId } from './query.ts';
 
 /** Steps of one turn the lanes get at a time. */
 export const STEPS_PAGE = 100;
@@ -14,34 +16,36 @@ export const BLOCK_CHARS = 100_000;
 /** A tree with at most this many steps opens with every turn open (8.3). */
 export const OPEN_ALL_STEPS = 40;
 
-const ID = /^[A-Za-z0-9._:-]{1,128}$/;
-
-/** A session id as it appears in a path; anything else is refused before it reaches SQL. */
-export function sessionId(id: string): string {
-  if (!ID.test(id)) throw new CompileError('bad session id');
-  return id;
-}
-
 /** A number used as a count, offset or sequence number; anything else is refused before it reaches SQL. */
 function count(n: number, name: string): number {
   if (!Number.isSafeInteger(n) || n < 0) throw new CompileError(`'${name}' must be a whole number from 0`);
   return n;
 }
 
-const TREE = ['session_id', 'root_id', 'parent_id', 'parent_seq', 'kind', 'agent_name', 'title', 'model', 'runtime', 'runtime_version',
+const TREE = ['session_id', 'root_id', 'parent_id', 'parent_seq', 'kind', 'agent_name', 'title', 'model', 'prompt_hash', 'runtime', 'runtime_version',
   'user_id', 'started_at', 'last_event_at', 'last_seq', 'turns', 'steps', 'tool_calls', 'tool_errors', 'subagents', 'compactions',
   'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'peak_ctx_tokens', 'active_us', 'safety_risks', 'first_input', 'last_output'];
+
+/** The root's review covers the whole tree. Sub-agents have no independent outcome. */
+function trees(db: string, predicate: string, order: string): string {
+  return `SELECT ${TREE.map((col) => `s.${col}`).join(', ')}, ${SOURCE_VERSION} AS source_version,
+    ${REVIEW_FIELDS}
+FROM ${db}.agent_sessions s
+${reviewJoin(db)}
+WHERE s.root_id ${predicate}
+ORDER BY ${order}`;
+}
 
 /** The tree of the session `id` belongs to; a sub-agent id opens its whole tree. */
 export function treeSql(db: string, id: string): Statement {
   const root = `(SELECT root_id FROM ${db}.agent_sessions WHERE session_id = ${sqlString(sessionId(id))})`;
-  return { title: 'Session', sql: `SELECT ${TREE.join(', ')}\nFROM ${db}.agent_sessions\nWHERE root_id = ${root}\nORDER BY started_at, session_id` };
+  return { title: 'Session', sql: trees(db, `= ${root}`, "if(s.kind = 'main', 0, 1), s.started_at, s.session_id") };
 }
 
 /** The trees of the given main sessions, for Compare. */
 export function treeSqlFor(db: string, roots: readonly string[]): Statement {
   const list = roots.map((id) => sqlString(sessionId(id))).join(', ');
-  return { title: 'Sessions', sql: `SELECT ${TREE.join(', ')}\nFROM ${db}.agent_sessions\nWHERE root_id IN (${list})\nORDER BY root_id, started_at, session_id` };
+  return { title: 'Sessions', sql: trees(db, `IN (${list})`, 's.root_id, s.started_at, s.session_id') };
 }
 
 /** One row per turn of the given branches, with what a closed turn shows. */
@@ -57,7 +61,7 @@ FROM (
          sum(if(e.kind = 'llm_call', 1, 0)) AS steps,
          sum(if(e.kind = 'tool_call' AND e.status = 'error', 1, 0)) AS failed_calls,
          sum(if(e.kind = 'compaction', 1, 0)) AS compactions,
-         sum(if(e.kind IN ('llm_call', 'tool_call'), coalesce(e.duration_us, 0), 0)) AS active_us,
+         microseconds_diff(max(coalesce(e.end_ts, e.ts)), min(e.ts)) AS active_us,
          min_by(${CTX_TOKENS}, if(e.kind = 'llm_call', e.seq, NULL)) AS ctx_first,
          max_by(${CTX_TOKENS}, if(e.kind = 'llm_call', e.seq, NULL)) AS ctx_last,
          group_concat(if(e.kind = 'tool_call', concat(e.name, if(e.status = 'error', ' failed', '')), NULL), ',' ORDER BY e.seq) AS tools,
@@ -98,8 +102,8 @@ LIMIT ${MARKS_LIMIT + 1}`,
 }
 
 /** Columns of a light step row: model calls, tool calls and compactions, as the lanes draw them. */
-const LIGHT = `e.session_id, e.seq, e.ts, e.turn, e.step, e.kind, e.parent_seq, e.name, e.resource, e.status, e.duration_us,
-       ${CTX_TOKENS} AS ctx_tokens, e.ctx_msgs, e.ctx_change, e.ctx_exact, e.repeat_of, e.repeat_visible, e.stop_reason`;
+const LIGHT = `e.session_id, e.seq, e.ts, e.turn, e.step, e.kind, e.parent_seq, e.name, e.resource, e.status, e.duration_us, e.ttft_us,
+       ${CTX_TOKENS} AS ctx_tokens, e.ctx_msgs, e.ctx_change, e.ctx_exact, e.repeat_of, e.repeat_visible, e.stop_reason, e.trace_id, e.span_id`;
 
 /** Every light step row of the given branches; used when the whole tree opens at once. */
 export function treeStepsSql(db: string, ids: readonly string[]): Statement {
@@ -165,7 +169,7 @@ WHERE c.session_id = ${sid} AND c.seq = ${at} AND c.rel = 'in'`;
     output: {
       title: 'Output',
       sql: `SELECT ${BLOCK}, m.payload,
-       e.kind AS event_kind, e.name, e.resource, e.status, e.duration_us, e.repeat_of, e.repeat_visible
+       e.kind AS event_kind, e.name, e.resource, e.status, e.duration_us, e.ttft_us, e.repeat_of, e.repeat_visible, e.trace_id, e.span_id
 FROM ${db}.agent_events e
 JOIN ${db}.agent_messages m ON m.session_id = e.session_id AND m.event_seq = e.seq
 WHERE e.session_id = ${sid} AND (e.seq = ${at} OR e.parent_seq = ${at})
@@ -198,6 +202,80 @@ WHERE c.session_id = ${sid}
   AND c.seq = (SELECT min(seq) FROM ${db}.agent_events WHERE session_id = ${sid} AND kind = 'llm_call' AND seq > ${at})
   AND (c.rel = 'out' OR m.kind = 'summary')
 ORDER BY c.rel DESC, m.msg_seq`,
+    },
+  };
+}
+
+/**
+ * Paper 3.3.1 context reconstruction: locates blocks dropped across compactions or truncations
+ * (`rel = 'out'`), checks whether a searched constraint survived in the replacement summary, and
+ * links repeated lookups whose prior result was evicted from context.
+ */
+export function contextLossSql(db: string, rootOrBranch: string, query = ''): { dropped: Statement; repeats: Statement } {
+  const sid = sqlString(sessionId(rootOrBranch));
+  const term = query.trim();
+  if (term.length > 200 || term.includes('\0')) throw new CompileError('search for up to 200 characters');
+  const branches = `SELECT session_id FROM ${db}.agent_sessions WHERE root_id = (SELECT root_id FROM ${db}.agent_sessions WHERE session_id = ${sid})`;
+  const textMatch = term ? `AND instr(lower(m.text), lower(${sqlString(term)})) > 0` : "AND m.kind IN ('text', 'tool_result')";
+  const summaryKeep = term
+    ? `max(if(instr(lower(sm.text), lower(${sqlString(term)})) > 0, 1, 0))`
+    : '0';
+  return {
+    dropped: {
+      title: 'Dropped context blocks across compactions',
+      sql: `WITH last_cut AS (
+  SELECT session_id, seq, step, turn, kind, ctx_change,
+         max(if(kind = 'compaction', seq, NULL)) OVER (
+           PARTITION BY session_id ORDER BY seq ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+         ) AS compaction_seq
+  FROM ${db}.agent_events
+  WHERE session_id IN (${branches}) AND kind IN ('llm_call', 'compaction')
+), cuts AS (
+  SELECT c.session_id, c.seq AS dropped_before_seq, e.step AS dropped_before_step, e.turn AS dropped_turn,
+         e.ctx_change, c.from_msg, c.to_msg, e.compaction_seq
+  FROM ${db}.agent_contexts c
+  JOIN last_cut e ON e.session_id = c.session_id AND e.seq = c.seq AND e.kind = 'llm_call'
+  WHERE c.session_id IN (${branches}) AND c.rel = 'out'
+), summaries AS (
+  SELECT ci.session_id, ci.seq AS call_seq, ${summaryKeep} AS kept_in_summary, left(max(sm.text), 300) AS summary_excerpt
+  FROM ${db}.agent_contexts ci
+  JOIN ${db}.agent_messages sm ON sm.session_id = ci.session_id AND sm.msg_seq BETWEEN ci.from_msg AND ci.to_msg AND sm.kind = 'summary'
+  WHERE ci.session_id IN (${branches}) AND ci.rel = 'in'
+  GROUP BY ci.session_id, ci.seq
+)
+SELECT cuts.session_id, m.msg_seq, m.msg_role, m.kind, m.tool_name, left(m.text, 320) AS excerpt,
+       src.turn AS origin_turn, src.step AS origin_step, src.seq AS origin_seq,
+       cuts.compaction_seq, cuts.dropped_before_seq, cuts.dropped_before_step, cuts.dropped_turn, cuts.ctx_change,
+       coalesce(s.kept_in_summary, 0) AS kept_in_summary, s.summary_excerpt
+FROM cuts
+JOIN ${db}.agent_messages m ON m.session_id = cuts.session_id AND m.msg_seq BETWEEN cuts.from_msg AND cuts.to_msg ${textMatch}
+LEFT JOIN ${db}.agent_events src ON src.session_id = m.session_id AND src.seq = m.event_seq
+LEFT JOIN summaries s ON s.session_id = cuts.session_id AND s.call_seq = cuts.dropped_before_seq
+ORDER BY if(m.msg_role = 'user' AND m.kind = 'text', 0, 1), cuts.dropped_before_seq, m.msg_seq
+LIMIT 30`,
+    },
+    repeats: {
+      title: 'Repeated tool calls after context eviction',
+      sql: `WITH last_cut AS (
+  SELECT session_id, seq, step,
+         max(if(kind = 'compaction', seq, NULL)) OVER (
+           PARTITION BY session_id ORDER BY seq ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+         ) AS compaction_seq
+  FROM ${db}.agent_events
+  WHERE session_id IN (${branches}) AND kind IN ('llm_call', 'tool_call', 'compaction')
+)
+SELECT r.session_id, r.seq, r.parent_seq, r.turn, r.step, r.name, left(r.resource, 200) AS resource,
+       p.seq AS prior_seq, p.parent_seq AS prior_call_seq, p.step AS prior_step, p.turn AS prior_turn,
+       d.seq AS dropped_before_seq, de.step AS dropped_before_step,
+       coalesce(de.compaction_seq, rc.compaction_seq) AS compaction_seq
+FROM ${db}.agent_events r
+JOIN ${db}.agent_events p ON p.session_id = r.session_id AND p.seq = r.repeat_of
+LEFT JOIN ${db}.agent_contexts d ON d.session_id = r.session_id AND d.rel = 'out' AND p.result_msg BETWEEN d.from_msg AND d.to_msg
+LEFT JOIN last_cut de ON de.session_id = d.session_id AND de.seq = d.seq
+LEFT JOIN last_cut rc ON rc.session_id = r.session_id AND rc.seq = r.seq
+WHERE r.session_id IN (${branches}) AND r.kind = 'tool_call' AND r.repeat_of IS NOT NULL AND r.repeat_visible = FALSE
+ORDER BY r.ts, r.seq
+LIMIT 20`,
     },
   };
 }

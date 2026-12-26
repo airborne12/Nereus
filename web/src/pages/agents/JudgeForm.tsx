@@ -50,7 +50,18 @@ export function JudgeForm({ go, admin }: { go: Go; admin: boolean }) {
 
   useEffect(() => {
     const ac = new AbortController();
-    api.templates(ac.signal).then((a) => { setSetup(a); setDraft(draftFrom(Object.keys(a.templates)[0]!, a.templates)); }, (e: Error) => { if (!ac.signal.aborted) setError(e.message); });
+    api.templates(ac.signal).then((a) => {
+      setSetup(a);
+      let base = draftFrom(Object.keys(a.templates)[0]!, a.templates);
+      const p = new URLSearchParams(window.location.search);
+      const tool = p.get('tool');
+      const has = p.get('has');
+      const status = p.get('status');
+      if (tool && TOOLS.some(([v]) => v === tool)) base = editDraft(base, 'tool', tool, a.templates);
+      if (has !== null) base = editDraft(base, 'has', has, a.templates);
+      if (status && RESULTS.some(([v]) => v === status)) base = editDraft(base, 'status', status, a.templates);
+      setDraft(base);
+    }, (e: Error) => { if (!ac.signal.aborted) setError(e.message); });
     return () => ac.abort();
   }, []);
 

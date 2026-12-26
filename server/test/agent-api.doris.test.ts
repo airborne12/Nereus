@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { importFile } from '../src/cli/import-transcripts.ts';
+import { Leases } from '../src/db/leases.ts';
 import { AuthStore } from '../src/control/auth/store.ts';
 import { ContentStore } from '../src/control/content/store.ts';
 import { Doris, configFromEnv } from '../src/db/doris.ts';
@@ -27,6 +28,7 @@ const RANGE = 'from=2026-11-17T00:00:00Z&to=2026-11-18T00:00:00Z';
 let doris: Doris;
 let base = '';
 let key = '';
+let readerKey = '';
 let dir = '';
 let close: () => Promise<void> = async () => {};
 
@@ -48,7 +50,10 @@ before(async () => {
   const auth = new AuthStore(meta.pool);
   const admin = await auth.setup('admin@example.com', 'Admin', 'adminpass1');
   key = (await auth.createApiKey(admin.id, 't')).key;
-  const server = createApp({ doris, db, auth: { store: auth, secureCookie: false }, content: new ContentStore(meta.pool), ingestKeys: new IngestKeys(meta.pool) });
+  const reader = await auth.createUser('reader@example.com', 'Reader', 'readpass123', 'member');
+  readerKey = (await auth.createApiKey(reader.id, 'reader')).key;
+  const server = createApp({ doris, db, auth: { store: auth, secureCookie: false }, content: new ContentStore(meta.pool),
+    ingestKeys: new IngestKeys(meta.pool), reviewLease: () => new Leases(meta.pool), agentLoad: load });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   close = async () => {
@@ -91,7 +96,7 @@ test('Sessions: main sessions with tree totals; search, conditions and sort', { 
 test('Steps and Messages: rows, search on what the assistant wrote, role retrieval', { skip: !enabled }, async () => {
   const steps = await get(`/api/agents/steps?${RANGE}&f=session_id:eq:${MAIN_ID}&sort=seq&dir=asc`);
   assert.deepEqual(steps.body.rows.map((r: any) => [Number(r.seq), r.status, r.repeated_call, Number(r.retries)]),
-    [[2, 'failed', '', 0], [5, 'ok', 'still in context', 0], [7, 'ok', '', 0], [10, 'ok', '', 1], [13, 'ok', '', 0]]);
+    [[2, 'failed', '', 0], [5, 'ok', 'still in context', 0], [7, 'ok', '', 0], [10, 'none', '', 1], [13, 'none', '', 0]]);
   assert.equal(steps.body.rows[0].calls, 'Read tests/clock_test.py, Bash pytest tests/clock_test.py');
   // The first step wrote text before its calls; the second only called a tool.
   assert.deepEqual(steps.body.rows.slice(0, 2).map((r: any) => r.output_kind), ['text', 'tool_use']);
@@ -265,4 +270,117 @@ test('Sequences: what happens next, the tools, and a pattern', { skip: !enabled 
   assert.equal((await post('/api/agents/sequences/match', {}, 'text/plain')).status, 415);
   const anonymous = await fetch(`${base}/api/agents/sequences/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   assert.equal(anonymous.status, 401);
+});
+
+test('review queue separates errors from outcomes and links a failed tool to the right request', { skip: !enabled }, async () => {
+  const a = await get(`/api/agents/overview?${RANGE}&view=errors`);
+  assert.equal(a.status, 200, a.text.slice(0, 500));
+  const counts = a.body.counts;
+  assert.deepEqual([counts.all, counts.pending, counts.errors, counts.failed, counts.scanned].map(Number), [2, 2, 1, 0, 0]);
+  assert.deepEqual(a.body.sessions.map((r: any) => [r.session_id, r.outcome]), [[MAIN_ID, 'unreviewed']]);
+  const signals = await get(`/api/agents/sessions/${MAIN_ID}/signals`);
+  assert.equal(signals.status, 200, signals.text.slice(0, 500));
+  assert.deepEqual(signals.body.failures.map((x: any) => [Number(x.parent_seq), x.name, x.retry_seq]), [[2, 'Bash', null]]);
+  assert.equal(Number(signals.body.last.seq), 13);
+  assert.equal((await get(`/api/agents/overview?${RANGE}&view=invalid`)).status, 400);
+});
+
+test('runtime totals count each event once, including parallel paths and child branches', { skip: !enabled }, async () => {
+  for (const sort of ['tool', 'tokens', 'model', 'errors']) {
+    const r = await get(`/api/agents/runtime?${RANGE}&sort=${sort}`);
+    assert.equal(r.status, 200, r.text.slice(0, 500));
+    const x = r.body.totals;
+    assert.deepEqual([x.requests, x.tools, x.errors, x.tokens].map(Number), [12, 9, 1, 12 * 135]);
+    assert.equal(r.body.trend.reduce((n: number, b: any) => n + Number(b.requests), 0), 12);
+    assert.ok(r.body.trend.every((b: any) => b.bucket >= 0 && b.bucket < r.body.buckets));
+    assert.equal(r.body.calls[0].kind, sort === 'tool' || sort === 'errors' ? 'tool_call' : 'llm_call');
+    if (sort === 'errors') assert.deepEqual(r.body.calls.map((c: any) => c.status), ['error']);
+    assert.deepEqual([x.timed, x.timed_tools].map(Number), [10, 9]);
+  }
+  const t = await get(`/api/agents/sessions/${MAIN_ID}/timeline?turn=1`);
+  assert.equal(t.status, 200, t.text.slice(0, 500));
+  const pair = t.body.events.filter((x: any) => Number(x.parent_seq) === 2);
+  assert.deepEqual(pair.map((x: any) => [Number(x.seq), Number(x.next_seq), Number(x.last_result)]), [[3, 5, 0], [4, 5, 1]]);
+  assert.equal(t.body.events.at(-1).next_seq, null);
+  assert.equal(Number(pair[1].gap_to_previous_us), 2_000_000);
+  assert.equal(Number(pair[1].siblings), 2);
+});
+
+test('reviews bind a decision to evidence, pair attempts and gate training by the latest capture', { skip: !enabled }, async () => {
+  const path = (id: string) => `/api/agents/sessions/${id}`;
+  const session = async (id: string) => (await get(path(id))).body.sessions.find((x: any) => x.session_id === id);
+  const main = await session(MAIN_ID);
+  const other = await session(OTHER);
+  const draft = { sourceVersion: main.source_version, previous: null, taskKey: 'clock-1', outcome: 'failed',
+    evidence: { session: MAIN_ID, seq: 2 }, reason: "Didn't fix the test.", lesson: 'Verify in UTC.', training: false };
+  const reviews = path(MAIN_ID) + '/reviews';
+  const denied = await fetch(base + reviews, { method: 'POST', headers: { authorization: 'Bearer ' + readerKey, 'content-type': 'application/json' },
+    body: JSON.stringify(draft) });
+  assert.equal(denied.status, 403);
+  assert.equal((await post(reviews, { ...draft, training: true })).status, 400);
+  for (const evidence of [{ session: OTHER, seq: 2 }, { session: MAIN_ID, seq: 3 }]) {
+    assert.equal((await post(reviews, { ...draft, evidence })).status, 409);
+  }
+  const attempts = await Promise.all([post(reviews, draft), post(reviews, draft)]);
+  assert.deepEqual(attempts.map((a) => a.status).sort(), [201, 409]);
+  const first = attempts.find((a) => a.status === 201)!;
+  assert.equal(first.body.review.reviewed_by, 'admin@example.com');
+  assert.equal((await post(reviews, draft)).status, 409, 'stale editor');
+  const success = await post(path(OTHER) + '/reviews', { ...draft, sourceVersion: other.source_version, evidence: { session: OTHER, seq: 10 },
+    outcome: 'success', reason: 'Test passed.', lesson: '', training: true });
+  assert.equal(success.status, 201, JSON.stringify(success.body));
+  const learn = await get(`/api/agents/overview?${RANGE}&view=lessons`);
+  assert.equal(learn.status, 200, learn.text.slice(0, 500));
+  assert.deepEqual(learn.body.pairs, [{ task_key: 'clock-1', failed_id: MAIN_ID, success_id: OTHER }]);
+  assert.deepEqual(learn.body.sessions.map((r: any) => r.lesson), ['Verify in UTC.']);
+  const search = await get(`/api/agents/overview?${RANGE}&view=lessons&q=verify`);
+  assert.equal(search.status, 200, search.text.slice(0, 500));
+  assert.deepEqual(search.body.pairs, learn.body.pairs);
+  assert.equal(Number(search.body.counts.lessons), 1);
+  const unmatched = await get(`/api/agents/overview?${RANGE}&view=lessons&q=empty`);
+  assert.deepEqual(unmatched.body.pairs, []);
+  const training = `/api/agents/sessions?${RANGE}&format=training`;
+  const file = await get(training);
+  assert.equal(file.status, 200, file.text.slice(0, 500));
+  const lines = file.text.trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((l) => [l.session_id, l.part, l.review.id]), [[OTHER, 1, success.body.review.review_id], [OTHER, 2, success.body.review.review_id]]);
+  for (const line of lines) assert.deepEqual(line.assistant_mask, line.messages.map((m: any) => Number(m.role === 'assistant')));
+  assert.equal((await get(`${training}&f=outcome:eq:failed`)).text, '');
+  const edit = await post(reviews, { ...draft, evidence: { session: AGENT_FILE_ID, seq: 2 },
+    outcome: 'success', previous: first.body.review.review_id, training: true });
+  assert.equal(edit.status, 201, JSON.stringify(edit.body));
+  assert.equal((await get(reviews)).body.reviews.length, 2);
+  assert.deepEqual((await get(`${training}&size=1`)).body.preview.map((l: any) => l.kind), ['main', 'main', 'main', 'main']);
+  await doris.query(`UPDATE ${db}.agent_sessions SET source_cursor = 'changed' WHERE session_id = '${MAIN_ID}'`);
+  assert.equal((await session(MAIN_ID)).outcome, 'outdated');
+  assert.equal((await get(`${training}&f=session_id:eq:${MAIN_ID}`)).text, '');
+  assert.equal((await get(reviews)).body.reviews[0].same_source, 0);
+
+  const withdrawal = await post(path(OTHER) + '/reviews', { ...draft, sourceVersion: other.source_version,
+    previous: success.body.review.review_id, evidence: { session: OTHER, seq: 10 }, outcome: 'success',
+    reason: 'Verified the result. Exclude this capture from the training set.', training: false });
+  assert.equal(withdrawal.status, 201);
+  assert.equal((await get(training)).text, '', 'an earlier approval cannot override a later withdrawal');
+  const pending = await get(`/api/agents/overview?${RANGE}&view=pending`);
+  assert.deepEqual(pending.body.sessions.map((r: any) => r.session_id), [MAIN_ID]);
+  assert.equal(Number(pending.body.counts.training), 0);
+
+  // Live streaming HTTP ingestion (`POST /api/ingest/agents`), auto-clean RFT export and context-loss query
+  const liveLines = [
+    JSON.stringify({ type: 'ai-title', aiTitle: 'Live streamed session', timestamp: '2026-11-17T11:00:00Z', version: '2.1.330' }),
+    JSON.stringify({ type: 'user', uuid: 'lu-1', timestamp: '2026-11-17T11:00:01Z', message: { role: 'user', content: 'Verify live HTTP trajectory ingestion.' } }),
+    JSON.stringify({ type: 'assistant', uuid: 'la-1', timestamp: '2026-11-17T11:00:02Z', requestId: 'req-live-1',
+      message: { id: 'm-live-1', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'thinking', thinking: 'Checking live path' }, { type: 'text', text: 'Live ingestion succeeded with key sk-test_live_1234567890abcdef1234.' }],
+        stop_reason: 'end_turn', usage: { input_tokens: 40, output_tokens: 15, cache_read_input_tokens: 120, cache_creation_input_tokens: 0 } } }),
+  ];
+  const liveRes = await post('/api/ingest/agents', { format: 'claude-jsonl', sessionId: 'fx-live-0001', lines: liveLines });
+  assert.equal(liveRes.status, 200, JSON.stringify(liveRes.body));
+  assert.equal(liveRes.body.events, 2);
+  const loss = await get(`/api/agents/sessions/${MAIN_ID}/context-loss?q=UTC`);
+  assert.equal(loss.status, 200);
+  assert.ok(Array.isArray(loss.body.dropped));
+  const autoClean = await get(`/api/agents/sessions?${RANGE}&format=training&curation=auto_clean&thinking=1&redact=1`);
+  assert.equal(autoClean.status, 200);
+  assert.match(autoClean.text, /\[REDACTED_SECRET\]/);
+  assert.match(autoClean.text, /Checking live path/);
 });

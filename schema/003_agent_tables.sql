@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS ${DB}.agent_sessions (
     service_name       VARCHAR(256),
     user_id            VARCHAR(256),
     model              VARCHAR(128),
+    prompt_hash        VARCHAR(64),
     config             VARIANT,
     started_at         DATETIME(6) NOT NULL,
     last_event_at      DATETIME(6) NOT NULL,
@@ -42,6 +43,7 @@ CREATE TABLE IF NOT EXISTS ${DB}.agent_sessions (
     INDEX idx_kind (kind) USING INVERTED,
     INDEX idx_runtime (runtime) USING INVERTED,
     INDEX idx_model (model) USING INVERTED,
+    INDEX idx_prompt_hash (prompt_hash) USING INVERTED,
     INDEX idx_service_name (service_name) USING INVERTED,
     INDEX idx_user_id (user_id) USING INVERTED,
     INDEX idx_title (title) USING INVERTED PROPERTIES ("parser" = "unicode", "lower_case" = "true", "support_phrase" = "true"),
@@ -235,6 +237,38 @@ PROPERTIES (
     "compression" = "zstd"
 );
 
+-- Memories of agents (section 5.9): one row per captured version of a memory. The memory capture
+-- writes a version only when a memory's content hash changes, and a row with the hash 'removed'
+-- when a memory is gone from its store. Not partitioned: a memory's versions are kept.
+CREATE TABLE IF NOT EXISTS ${DB}.agent_memories (
+    agent              VARCHAR(64)  NOT NULL,
+    scope              VARCHAR(256) NOT NULL,
+    name               VARCHAR(256) NOT NULL,
+    captured_at        DATETIME(6)  NOT NULL,
+    format             VARCHAR(32),
+    location           STRING,
+    description        STRING,
+    kind               VARCHAR(32),
+    content            STRING,
+    sections           VARIANT,
+    fields             VARIANT,
+    content_hash       VARCHAR(64),
+    updated_at         DATETIME(6),
+    source_session_id  VARCHAR(128),
+    source_kind        VARCHAR(16),
+    source_score       FLOAT,
+    INDEX idx_location (location) USING INVERTED,
+    INDEX idx_description (description) USING INVERTED PROPERTIES ("parser" = "unicode", "lower_case" = "true", "support_phrase" = "true"),
+    INDEX idx_content (content) USING INVERTED PROPERTIES ("parser" = "unicode", "lower_case" = "true", "support_phrase" = "true")
+)
+UNIQUE KEY (agent, scope, name, captured_at)
+DISTRIBUTED BY HASH (agent, scope, name) BUCKETS AUTO
+PROPERTIES (
+    "replication_num" = "${REPLICATION_NUM}",
+    "enable_unique_key_merge_on_write" = "true",
+    "compression" = "zstd"
+);
+
 -- Verdicts of map judges and states of fold judges (section 5.8). A rerun adds rows with its
 -- judge version; older rows stay, so a step's verdicts can be compared across versions.
 CREATE TABLE IF NOT EXISTS ${DB}.agent_judgments (
@@ -261,6 +295,31 @@ CREATE TABLE IF NOT EXISTS ${DB}.agent_judgments (
 )
 UNIQUE KEY (judge, subject, judge_version, version)
 DISTRIBUTED BY HASH (subject) BUCKETS AUTO
+PROPERTIES (
+    "replication_num" = "${REPLICATION_NUM}",
+    "enable_unique_key_merge_on_write" = "true",
+    "compression" = "zstd"
+);
+
+-- A human's assessment of a task, scoped to one revision of a session tree.
+-- Keep superseded decisions for provenance, including after a transcript is reimported.
+CREATE TABLE IF NOT EXISTS ${DB}.agent_reviews (
+    root_id             VARCHAR(128) NOT NULL,
+    review_id           VARCHAR(36) NOT NULL,
+    source_version      VARCHAR(64) NOT NULL,
+    reviewed_at         DATETIME(6) NOT NULL,
+    reviewed_by         VARCHAR(256) NOT NULL,
+    outcome             VARCHAR(16) NOT NULL COMMENT 'success | failed | unknown',
+    task_key            VARCHAR(256),
+    evidence_session_id VARCHAR(128),
+    evidence_seq        BIGINT,
+    evidence_step       INT,
+    reason              STRING NOT NULL,
+    lesson              STRING,
+    training            BOOLEAN NOT NULL
+)
+UNIQUE KEY (root_id, review_id)
+DISTRIBUTED BY HASH (root_id) BUCKETS AUTO
 PROPERTIES (
     "replication_num" = "${REPLICATION_NUM}",
     "enable_unique_key_merge_on_write" = "true",

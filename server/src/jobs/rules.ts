@@ -9,7 +9,7 @@ import { type Risk, risksOf, RULES, ruleSql } from '../semantics/sequences/rules
 import { dorisTime } from '../semantics/trajectory/model.ts';
 import type { Statement } from '../semantics/trajectory/query.ts';
 import { sessionId } from '../semantics/trajectory/session.ts';
-import type { LeaseStore } from './leases.ts';
+import type { LeaseStore } from '../db/leases.ts';
 
 export const RULES_JOB = 'rules';
 /** How long a runner may take over one tree before another may take it. */
@@ -40,8 +40,9 @@ export async function runRulesOn(deps: RulesDeps, rootId: string): Promise<numbe
   const foundAt = dorisTime((deps.now ?? (() => new Date()))().toISOString());
   const perRule = await Promise.all(RULES.map(async (rule) => risksOf(rule, await doris.query(ruleSql(db, rule, ids).sql), { rootId, foundAt })));
   const risks: Risk[] = perRule.flat();
-  const list = ids.map((id) => sqlString(id)).join(', ');
-  await doris.query(`DELETE FROM ${db}.agent_risks WHERE session_id IN (${list})`);
+  // A branch may have disappeared on reimport. Replace the whole tree so old
+  // flags cannot point at an absent branch when the new counts are published.
+  await doris.query(`DELETE FROM ${db}.agent_risks WHERE root_id = ${root}`);
   const run = foundAt.replace(/\D/g, '');
   for (const [i, part] of batches(risks).entries()) await deps.load('agent_risks', labelFor('agent_risks', rootId, i, part, run), part);
   // The counts are written last: a run that stops before this leaves the tree due.

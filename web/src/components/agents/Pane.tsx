@@ -1,9 +1,14 @@
 import { type ReactNode, useState } from 'react';
 import type * as api from '../../api/agents.ts';
 import { type Block, blockOf, inputView } from '../../lib/agents/chat.ts';
-import { duration, fileSize, num, plural, stamp, text, timeOf, tokens } from '../../lib/agents/format.ts';
+import { duration, elapsed, fileSize, num, plural, stamp, text, timeOf, tokens } from '../../lib/agents/format.ts';
 import type { Branch, Turn } from '../../lib/agents/lanes.ts';
+import { serializeSeqState, type Step as SeqStep } from '../../lib/agents/sequences.ts';
+import { DEFAULT_PRESET } from '../../lib/agents/table.ts';
+import type { Go } from '../../Root.tsx';
 import { Section, Thread } from './Chat.tsx';
+import { ContextLossPanel } from './ContextLossPanel.tsx';
+import { TraceInline } from './TraceInline.tsx';
 
 /** Folded messages open this many at a time. */
 const PAGE = 100;
@@ -43,10 +48,12 @@ interface StepProps {
   childOf: (callSeq: number) => Branch | null;
   isOpen: (b: Branch) => boolean;
   onTwist: (b: Branch) => void;
+  go?: Go;
+  onSql?: (sql: api.Statement[]) => void;
 }
 
 /** A selected step: the request as the model saw it, the message it answered with, and what its calls returned. */
-export function StepPane({ answer, older, onOlder, loadingOlder, childOf, isOpen, onTwist }: StepProps) {
+export function StepPane({ answer, older, onOlder, loadingOlder, childOf, isOpen, onTwist, go, onSql }: StepProps) {
   const [earlier, setEarlier] = useState(false);
   const e = answer.step;
   const read = [...answer.input, ...older].map(blockOf);
@@ -54,34 +61,66 @@ export function StepPane({ answer, older, onOlder, loadingOlder, childOf, isOpen
   const output = answer.output.map(blockOf);
   const said = output.filter((b) => b.role === 'assistant');
   const results = output.filter((b) => b.role === 'tool');
-  const toolUs = results.reduce((a, b) => a + (b.call?.durationUs ?? 0), 0);
-  const ctx = num(e.input_tokens) + num(e.cache_read_tokens) + num(e.cache_write_tokens);
+  const toolUs = results.reduce<number | null>((a, b) => b.call?.durationUs == null ? a : Math.max(a ?? 0, b.call.durationUs), null);
+  const ctx = e.input_tokens == null ? null : num(e.input_tokens) + num(e.cache_read_tokens) + num(e.cache_write_tokens);
+  const cachePct = ctx && ctx > 0 ? Math.round((100 * num(e.cache_read_tokens)) / ctx) : null;
   const ts = timeOf(e.ts);
-  // Older blocks are read when the earlier messages are open, or when not every new block is read yet.
   const showOlder = view.unread > 0 && (earlier || view.fresh.length < answer.inputNew);
+
   const extra = (b: Block): ReactNode => {
     const child = b.call ? childOf(b.call.seq) : null;
-    if (child) {
-      return (
-        <>
-          <p className="ag-foot">{child.model} · {plural(child.turns.reduce((n, t) => n + t.steps, 0), 'step')} · {duration(b.call!.durationUs)}</p>
-          <button type="button" className="ag-tmore" onClick={() => onTwist(child)}>{isOpen(child) ? 'Hide its steps' : 'Show its steps'}</button>
-        </>
-      );
-    }
-    if (!b.call || b.call.repeatOf === null) return null;
-    return <p className="ag-foot warn">The same call was made before. {b.call.repeatVisible ? 'That result was still in the context.' : 'That result was no longer in the context.'}</p>;
+    const targetWord = b.call?.resource ? b.call.resource.split(/[\s/]+/).filter(Boolean).at(-1) ?? '' : '';
+    const patternSteps: SeqStep[] | null = b.call ? [
+      { kind: 'call', tool: b.call.name, ...(b.failed ? { status: 'failed' } : {}), ...(targetWord ? { has: targetWord.slice(0, 40) } : {}) },
+    ] : null;
+    const seqUrl = patternSteps
+      ? `/agents/sequences${serializeSeqState({ range: { preset: DEFAULT_PRESET }, start: 'failed', pattern: patternSteps, sort: 'time', dir: 'desc' })}`
+      : null;
+    const judgeParams = b.call
+      ? new URLSearchParams({
+          tool: b.call.name,
+          ...(targetWord ? { has: targetWord.slice(0, 40) } : {}),
+          ...(b.failed ? { status: 'error' } : {}),
+        }).toString()
+      : '';
+
+    return (
+      <>
+        {child && (
+          <>
+            <p className="ag-foot">{child.model} · {plural(child.turns.reduce((n, t) => n + t.steps, 0), 'step')} · {elapsed(b.call!.durationUs)}</p>
+            <button type="button" className="ag-tmore" onClick={() => onTwist(child)}>{isOpen(child) ? 'Hide its steps' : 'Show its steps'}</button>
+          </>
+        )}
+        {b.call && b.call.repeatOf !== null && (
+          <p className="ag-foot warn">
+            The same call was made before. {b.call.repeatVisible ? 'That result was still in the context.' : 'That result was no longer in the context (evicted by compaction/truncation).'}
+          </p>
+        )}
+        {b.call?.traceId && <TraceInline traceId={b.call.traceId} go={go} onSql={onSql} />}
+        {go && b.call && !child && (
+          <div className="ag-flywheel">
+            {seqUrl && <button type="button" className="ov-link" onClick={() => go(seqUrl)}>Mine similar sequence</button>}
+            <button type="button" className="ov-link" onClick={() => go(`/agents/judges/new?${judgeParams}`)}>Draft Judge from call</button>
+          </div>
+        )}
+      </>
+    );
   };
   return (
     <>
       <p className="ag-pmeta">
-        {ts === null ? '' : `${stamp(ts)} · `}model {duration(num(e.duration_us))}{toolUs > 0 ? ` · tools ${duration(toolUs)}` : ''} · {text(e.model)}
-        {num(e.ctx_exact) === 1 ? '' : ' · context inferred: the source has no request log'}
+        {ts === null ? '' : `${stamp(ts)} · `}model {elapsed(e.duration_us)}
+        {e.ttft_us != null ? ` (TTFT ${elapsed(e.ttft_us)})` : ''}
+        {toolUs != null ? ` · longest tool ${elapsed(toolUs)}` : ''} · {text(e.model)}
+        {cachePct !== null ? ` · cache ${cachePct}%` : ''}
+        {num(e.ctx_exact) === 1 ? '' : ' · context inferred'}
       </p>
-      <Section title="Input" note={`what the model saw · ${tokens(ctx)} tokens in ${plural(answer.inputTotal, 'message')}`}>
+      <Section title="Input" note={`what the model saw · ${ctx == null ? 'unknown token count' : tokens(ctx) + ' tokens'} in ${plural(answer.inputTotal, 'message')}`}>
         {answer.prompt && (
           <div className="ag-notice"><b className="ag-tag">System</b>
             System prompt and {plural((answer.prompt.tool_names as unknown[] | null)?.length ?? 0, 'tool definition')} · {fileSize(num(answer.prompt.bytes))}
+            {answer.prompt.prompt_hash ? <> · <code>#{text(answer.prompt.prompt_hash).slice(0, 8)}</code></> : null}
           </div>
         )}
         {e.ctx_change === 'compact' && <div className="ag-notice">The context was compacted before this step. A summary stands in for the earlier messages.</div>}
@@ -99,18 +138,28 @@ export function StepPane({ answer, older, onOlder, loadingOlder, childOf, isOpen
         {earlier && view.earlier.length > 0 && view.fresh.length > 0 && <div className="ag-mark">New in this request</div>}
         <Thread blocks={view.fresh} around={read} />
       </Section>
-      <Section title="Output" note={`what the model answered · ${tokens(num(e.output_tokens))} tokens · ${duration(num(e.duration_us))}`}>
+      <Section title="Output" note={`what the model answered · ${e.output_tokens == null ? 'unknown token count' : tokens(num(e.output_tokens)) + ' tokens'} · ${elapsed(e.duration_us)}`}>
         {said.length ? <Thread blocks={said} /> : <div className="ag-notice">The model call returned nothing the page can show.</div>}
       </Section>
       {results.length > 0 && (
-        <Section title="Tool results" note={`what the calls returned · ${duration(toolUs)}`}><Thread blocks={results} around={output} extra={extra} agentName={(b) => (b.call ? childOf(b.call.seq)?.name : undefined)} /></Section>
+        <Section title="Tool results" note={`longest timed call · ${elapsed(toolUs)}`}><Thread blocks={results} around={output} extra={extra} agentName={(b) => (b.call ? childOf(b.call.seq)?.name : undefined)} /></Section>
       )}
     </>
   );
 }
 
-/** A selected compaction: the messages it replaced and the summary that stands in for them. */
-export function CutPane({ answer }: { answer: api.CompactionAnswer }) {
+/** A selected compaction: the messages it replaced, the summary that stands in for them, and Paper 3.3.1 constraint loss search. */
+export function CutPane({
+  answer,
+  sessionId,
+  select,
+  onSql,
+}: {
+  answer: api.CompactionAnswer;
+  sessionId?: string;
+  select?: (key: string) => void;
+  onSql?: (sql: api.Statement[]) => void;
+}) {
   const [shown, setShown] = useState(0);
   const gone = answer.replaced.map(blockOf);
   const summary = answer.summary.map(blockOf);
@@ -135,6 +184,7 @@ export function CutPane({ answer }: { answer: api.CompactionAnswer }) {
       <Section title="Summary" note={`what later steps see instead${attrs.post_tokens ? ` · ${tokens(num(attrs.post_tokens))} tokens` : ''}`}>
         {summary.length ? <Thread blocks={summary} /> : <div className="ag-notice">No summary is recorded for this compaction.</div>}
       </Section>
+      {sessionId && select && <ContextLossPanel sessionId={sessionId} select={select} onSql={onSql} />}
     </>
   );
 }

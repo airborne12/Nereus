@@ -124,14 +124,17 @@ export function SearchPage({ go: navigate, onChanged }: { go: (url: string) => v
   // Opening ?saved=<id> loads that search; a URL that already carries a query keeps it.
   useEffect(() => {
     if (state.saved === null) return setSaved(null);
+    // Save already returned this record. A second read can race an immediate rename.
+    if (saved?.id === state.saved) return;
     const ac = new AbortController();
-    api.content.search(state.saved).then((s) => {
+    api.content.search(state.saved, ac.signal).then((s) => {
+      if (ac.signal.aborted) return;
       setSaved(s);
       const p = new URLSearchParams(window.location.search);
       if (!['where', 'q', 'filters', 'select', 'orderBy', 'lang'].some((k) => p.has(k))) {
         setState({ ...state, source: s.source, where: s.where, language: s.language, filters: s.filters, select: s.select, orderBy: s.orderBy }, true);
       }
-    }, () => setSaved(null));
+    }, () => { if (!ac.signal.aborted) setSaved(null); });
     return () => ac.abort();
   }, [state.saved]); // eslint-disable-line react-hooks/exhaustive-deps
 

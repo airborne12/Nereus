@@ -11,7 +11,7 @@
 import { Doris, configFromEnv } from '../db/doris.ts';
 import { metaPoolFromEnv, migrate } from '../db/meta.ts';
 import { streamLoad, streamLoadConfigFromEnv } from '../db/stream-load.ts';
-import { Leases } from '../jobs/leases.ts';
+import { Leases } from '../db/leases.ts';
 import { allDueSql, runRules, type RulesReport } from '../jobs/rules.ts';
 
 /**

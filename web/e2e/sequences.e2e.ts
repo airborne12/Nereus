@@ -61,7 +61,7 @@ before(async () => {
   await page.getByLabel('Email').fill('admin@example.com');
   await page.getByLabel('Password').fill('adminpass1');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.getByRole('heading', { name: 'Sessions', level: 1 }).waitFor();
+  await page.getByRole('heading', { name: 'Agent trajectories', level: 1 }).waitFor();
   if (shots) mkdirSync(shots, { recursive: true });
   stop = async () => {
     await browser.close();
@@ -291,13 +291,21 @@ test('nothing matching and a refused request are said plainly', async () => {
   // While a pattern with other columns is read, the table says it is loading.
   await page.goto(urlOf([{ kind: 'call', tool: 'Read' }]));
   await total(/^\d+ matches in \d sessions$/);
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => { resume = resolve; });
   await page.route('**/api/agents/sequences/match', async (route) => {
-    await new Promise((r) => setTimeout(r, 1500));
+    await gate;
     await route.continue();
   });
-  await page.getByRole('button', { name: '+ Add step' }).click();
-  await page.locator('.ag-matches tr.ag-none', { hasText: 'Loading…' }).waitFor();
-  assert.equal(await page.getByText('No events follow one another this way').count(), 0);
+  const loaded = page.waitForResponse((r) => r.url().endsWith('/api/agents/sequences/match'));
+  try {
+    await page.getByRole('button', { name: '+ Add step' }).click();
+    await page.locator('.ag-matches tr.ag-none', { hasText: 'Loading…' }).waitFor();
+    assert.equal(await page.getByText('No events follow one another this way').count(), 0);
+  } finally {
+    resume();
+    await loaded;
+  }
   await page.unroute('**/api/agents/sequences/match');
   // An address that spells a pattern wrongly shows the drawing.
   await page.goto(`${base}/agents/sequences?p=nonsense`);

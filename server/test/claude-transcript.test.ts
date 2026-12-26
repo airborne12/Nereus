@@ -61,6 +61,23 @@ test('a transcript without a request log gets inferred contexts', () => {
   const e = (seq: number) => n.events.find((x) => x.seq === seq)!;
   assert.deepEqual(n.events.map((x) => x.kind), ['user_input', 'llm_call', 'tool_call', 'llm_call']);
   assert.deepEqual([e(2).ctx_msgs, e(2).ctx_exact, e(3).resource, e(4).ctx_msgs, e(4).ctx_change], [1, false, 'src', 3, 'append']);
+  assert.equal(e(2).duration_us, null, 'a response timestamp alone cannot measure latency');
+});
+
+test('identical requests and replies keep their own events in the recorded context', () => {
+  const content = [{ type: 'text', text: 'Done.' }];
+  const user = { role: 'user', content: 'Again' };
+  const answer = { role: 'assistant', content };
+  const rows = [1, 2, 3].flatMap((i) => [
+    { type: 'user', uuid: `u${i}`, message: user },
+    { type: 'api-request', id: `r${i}`, base: null, keep: 0, tail: Array.from({ length: i }, (_, j) =>
+      [apiMessageHash(user), ...(j < i - 1 ? [apiMessageHash(answer)] : [])]).flat() },
+    { type: 'assistant', message: { id: `a${i}`, ...answer }, requestRef: `r${i}` },
+  ]);
+  const r = readTranscript(rows.map((x, i) => JSON.stringify({ ...x, timestamp: new Date(i * 1000).toISOString() })));
+  assert.equal(r.unresolved, 0);
+  const n = normalise(session('same'), r.records);
+  assert.deepEqual(n.contexts.map((c) => [c.seq, c.from_msg, c.to_msg]), [[2, 1, 1], [4, 1, 3], [6, 1, 5]]);
 });
 
 test('a synthetic assistant message (a client-side API error) is an error, not a model call', () => {
@@ -87,4 +104,57 @@ test('a request whose base was never answered is resolved through that base', ()
   ].map((r) => JSON.stringify(r));
   const call = readTranscript(lines).records.find((x) => x.type === 'call');
   assert.deepEqual(call?.type === 'call' ? call.context : null, { request: 'r2', base: null, keep: 0, tail: [['u1'], ['u2']], exact: true });
+});
+
+test('request blobs retain order and a later matching answer cannot fill a missing input', () => {
+  const messages = ['one', 'two'].map((content) => ({ role: 'user', content }));
+  const future = { role: 'assistant', content: [{ type: 'text', text: 'later' }] };
+  const lines = [
+    ...messages.map((message) => ({ type: 'api-request-blob', hash: apiMessageHash(message), message })),
+    { type: 'api-request', id: 'r', base: null, keep: 0, tail: [...messages.map(apiMessageHash), apiMessageHash(future)] },
+    { type: 'assistant', requestRef: 'r', message: { id: 'a', ...future, usage: {} } },
+  ];
+  const r = readTranscript(lines.map((x, i) => JSON.stringify({ ...x, timestamp: new Date(i * 1000).toISOString() })));
+  assert.deepEqual(r.records.flatMap((x) => x.type === 'input' ? [x.block.text] : []), ['one', 'two']);
+  const call = r.records.find((x) => x.type === 'call');
+  assert.equal(r.unresolved, 1);
+  assert.equal(call?.context?.exact, false);
+  assert.equal(call?.usage, null);
+});
+
+test('a missing usage field stays unknown even when another field is measured as zero', () => {
+  const result = readTranscript([JSON.stringify({ type: 'assistant', uuid: 'a0', timestamp: '2026-11-10T01:00:00Z',
+    message: { id: 'm0', role: 'assistant', content: [{ type: 'text', text: 'Hello' }], usage: { output_tokens: 0 } } })]);
+  const call = result.records.find((r) => r.type === 'call');
+  assert.deepEqual(call?.usage, { input: null, output: 0, cacheRead: 0, cacheWrite: 0 });
+});
+
+test('the same injected message at two positions survives a retained prefix and an appended tail', () => {
+  const message = { role: 'system', content: 'Read the instructions' };
+  const hash = apiMessageHash(message);
+  const answer = (id: string) => ({ type: 'assistant', requestRef: id, message: {
+    id: 'm-' + id, role: 'assistant', content: [{ type: 'text', text: 'Ready' }],
+  } });
+  const lines = [{ type: 'api-request-blob', hash, message },
+    { type: 'api-request', id: 'r1', base: null, keep: 0, tail: [hash] }, answer('r1'),
+    { type: 'api-request', id: 'r2', base: 'r1', keep: 1, tail: [hash] }, answer('r2'),
+    { type: 'api-request', id: 'r3', base: null, keep: 0, tail: [hash, hash] }, answer('r3')];
+  const r = readTranscript(lines.map((x, i) => JSON.stringify({ ...x, timestamp: new Date(i * 1000).toISOString() })));
+  const n = normalise(session('twice'), r.records);
+  assert.deepEqual(n.messages.filter((m) => m.msg_role === 'system').map((m) => m.msg_seq), [1, 3]);
+  assert.deepEqual(n.events.map((e) => [e.ctx_msgs, e.ctx_exact]), [[1, true], [2, true], [2, true]]);
+});
+
+test('an unanswered request with a short prefix cannot make the following context exact', () => {
+  const message = { role: 'user', content: 'check the total' };
+  const rows = [
+    { type: 'user', uuid: 'u1', message },
+    { type: 'api-request', id: 'r1', base: null, keep: 0, tail: [] },
+    { type: 'api-request', id: 'r2', base: 'r1', keep: 1, tail: [apiMessageHash(message)] },
+    { type: 'assistant', requestRef: 'r2', message: { id: 'a2', role: 'assistant', content: [{ type: 'text', text: 'done' }] } },
+  ];
+  const r = readTranscript(rows.map((x, i) => JSON.stringify({ ...x, timestamp: new Date(i * 1000).toISOString() })));
+  const n = normalise(session('short'), r.records);
+  const model = n.events.find((e) => e.kind === 'llm_call')!;
+  assert.deepEqual([model.ctx_msgs, model.ctx_exact], [1, false]);
 });

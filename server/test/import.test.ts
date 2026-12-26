@@ -37,7 +37,14 @@ test('a sub-agent without its meta file is kept under the main session', withFix
   assert.deepEqual([sub.record.parentId, sub.parentSeq, sub.record.agentName], [MAIN_ID, null, null]);
 }));
 
-test('the cursor is the size and modification time of the file', withFixture(async (_dir, main) => {
+test('a sub-agent update or metadata removal changes the tree cursor even with an unchanged root', withFixture(async (dir, main) => {
   const c = JSON.parse(await cursorOf(main)) as { bytes: number; mtimeMs: number };
   assert.ok(c.bytes > 0 && c.mtimeMs > 0);
+  const before = await cursorOf(main);
+  const sub = join(dir, MAIN_ID, 'subagents', AGENT_FILE_ID);
+  writeFileSync(`${sub}.jsonl`, 'another result');
+  const after = await cursorOf(main);
+  assert.notEqual(after, before);
+  rmSync(`${sub}.meta.json`);
+  assert.notEqual(await cursorOf(main), after);
 }));

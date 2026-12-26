@@ -48,17 +48,18 @@ export function risksPage(db: string): Page {
 }
 
 /** The risks of the tree the session `id` belongs to, in the order they happened. */
-export function treeRisksSql(db: string, id: string): Statement {
+export function treeRisksSql(db: string, id: string, summary = false): Statement {
   const root = `(SELECT root_id FROM ${db}.agent_sessions WHERE session_id = ${sqlString(sessionId(id))})`;
+  const fields = summary ? '' : 'r.ts, r.turn, r.events, r.steps, r.what, r.why, r.found_at,';
   return {
-    title: 'Risks',
-    sql: `SELECT r.session_id, r.rule, r.rule_name, r.first_seq, r.rule_version, r.ts, r.turn, r.events, r.steps, r.what, r.why, r.found_at,
-       ${judgmentCase('j')} AS judgment, j.reason AS judgment_reason, j.model AS judgment_model, j.judged_at, j.judge_version, j.read_events
+    title: summary ? 'First safety flags' : 'Risks',
+    sql: `SELECT r.session_id, r.rule, r.rule_name, r.first_seq, r.rule_version, ${fields}
+       ${judgmentCase('j')} AS judgment${summary ? '' : ', j.reason AS judgment_reason, j.model AS judgment_model, j.judged_at, j.judge_version, j.read_events'}
 FROM ${db}.agent_risks r
 JOIN ${db}.agent_sessions m ON m.session_id = r.root_id
 ${judgmentJoin(db, 'j')}
 WHERE r.root_id = ${root} AND m.safety_risks IS NOT NULL
 ORDER BY r.ts, r.session_id, r.first_seq, r.rule
-LIMIT ${RISKS_LIMIT + 1}`,
+LIMIT ${summary ? 3 : RISKS_LIMIT + 1}`,
   };
 }

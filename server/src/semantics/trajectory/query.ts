@@ -8,6 +8,12 @@ import { CompileError, sqlString } from '../search/compile.ts';
 /** One statement that ran, as the SQL dialog shows it. */
 export interface Statement { title: string; sql: string }
 
+/** A branch or root id as it appears in a path or an evidence reference. */
+export function sessionId(id: string): string {
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id)) throw new CompileError('bad session id');
+  return id;
+}
+
 export type ColumnKind = 'text' | 'number' | 'time';
 
 export interface PageColumn {

@@ -8,7 +8,7 @@ import type { SessionRecord } from '../src/semantics/trajectory/model.ts';
 const rec = (id: string, kind: 'main' | 'subagent', parentId: string | null): SessionRecord => ({ type: 'session', id, rootId: 'm', parentId,
   spawnToolCallId: null, kind, title: `title ${id}`, agentName: kind === 'main' ? null : 'Explore', runtime: 'claude-code', runtimeVersion: '2.1.322',
   startedAt: '2026-11-17T10:00:00.000Z' });
-const tot = (o: Partial<BranchTotals>): BranchTotals => ({ turns: 1, steps: 1, tool_calls: 0, tool_errors: 0, compactions: 0, input_tokens: 0,
+const tot = (o: Partial<BranchTotals>): BranchTotals => ({ turns: 1, steps: 1, tool_calls: 0, tool_errors: 0, compactions: 0, unmetered: 0, input_tokens: 0,
   output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, peak_ctx_tokens: 0, started_at: '2026-11-17 10:00:00.000000',
   last_event_at: '2026-11-17 10:00:10.000000', idle_us: 0, last_seq: 1, last_msg_seq: 1, model: 'm1', first_input: 'hi', last_output: 'bye', ...o });
 
@@ -47,4 +47,14 @@ test('a main row adds up its tree; a sub-agent row keeps its own; the cursor is 
 test('a branch with no events still gets a row', () => {
   const [row] = sessionRows([{ record: rec('m', 'main', null), parentSeq: null }], new Map(), 'c');
   assert.deepEqual([row!.steps, row!.last_seq, row!.started_at, row!.last_event_at], [0, 0, '2026-11-17 10:00:00.000000', '2026-11-17 10:00:00.000000']);
+});
+
+test('missing usage in a child leaves totals unknown for the whole tree, reported zero is still zero', () => {
+  const branches: Branch[] = [{ record: rec('m', 'main', null), parentSeq: null }, { record: rec('a', 'subagent', 'm'), parentSeq: 8 }];
+  const totals = new Map([['m', tot({ input_tokens: 24 })], ['a', tot({ unmetered: 1 })]]);
+  const [root, child] = sessionRows(branches, totals, 'c');
+  assert.deepEqual([root!.input_tokens, root!.output_tokens, root!.peak_ctx_tokens, child!.cache_read_tokens], [null, null, null, null]);
+  totals.set('a', tot({}));
+  const [whole, zero] = sessionRows(branches, totals, 'c');
+  assert.deepEqual([whole!.input_tokens, whole!.output_tokens, zero!.peak_ctx_tokens], [24, 0, 0]);
 });

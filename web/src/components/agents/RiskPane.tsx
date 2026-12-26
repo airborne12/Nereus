@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 import type { Risk, RuleInfo } from '../../api/agents.ts';
 import { stamp, timeOf } from '../../lib/agents/format.ts';
-import { eventKey, judgmentBox, rulePicture } from '../../lib/agents/risks.ts';
+import { eventKey, issuedTogether, judgmentBox, rulePicture } from '../../lib/agents/risks.ts';
 
 /** A rule drawn as a row of pills: what must come first, or the order that is not allowed. */
 function RulePicture({ rule }: { rule: RuleInfo }) {
@@ -50,6 +50,7 @@ function Judgment({ risk, rule }: { risk: Risk; rule: RuleInfo | undefined }) {
  */
 export function RiskPane({ risk, at, total, rule, agent, onShow, onOpen }: Props) {
   const ms = timeOf(risk.ts);
+  const siblings = risk.steps.some((step, i) => issuedTogether(risk.steps[i - 1], step));
   return (
     <div className="ag-pane ag-risk">
       <p className="ag-crumbs">
@@ -65,11 +66,11 @@ export function RiskPane({ risk, at, total, rule, agent, onShow, onOpen }: Props
       <p className="ag-pmeta">{ms === null ? '' : stamp(ms)}{agent ? ` · in ${agent}` : ''} · turn {risk.turn}</p>
       <Judgment risk={risk} rule={rule} />
       <section className="ag-io" aria-label="What happened">
-        <h3><b>What happened</b><span>{risk.why}</span></h3>
+        <h3><b>What happened</b><span>{siblings ? 'A single model response requested multiple tools. Their order here does not establish which result arrived first.' : risk.why}</span></h3>
         <div className="ag-revs">
           {risk.steps.map((s, i) => (
             <Fragment key={s.seq}>
-              {i > 0 && <i className="ag-rsep">↓</i>}
+              {i > 0 && <i className="ag-rsep">{issuedTogether(risk.steps[i - 1], s) ? 'Same model response' : '↓'}</i>}
               <button type="button" className="ag-rev" title="Open this step" onClick={() => onOpen(eventKey(risk.session_id, s))}>
                 <span className="ag-sn">{s.kind === 'user' ? `T${s.turn}` : s.step}</span>{' '}<code>{s.what}</code>{' '}{s.target}
                 {s.status === 'error' && <>{' '}<b className="bad">failed</b></>}

@@ -160,22 +160,27 @@ async function addFilter(column: string, op: string, value: string) {
   await page.getByRole('button', { name: 'Add', exact: true }).click();
 }
 
-test('first run: after the admin account is made, the app opens on Agent trajectories, Sessions', async () => {
+test('first run: after the admin account is made, the app opens on Overview and Sessions is one click away', async () => {
   await page.goto(`${base}/`);
   await page.getByRole('button', { name: 'Create admin account' }).waitFor();
   await page.getByLabel('Email').fill('admin@example.com');
   await page.getByLabel('Name').fill('Ada Admin');
   await page.getByLabel('Password').fill('adminpass1');
   await page.getByRole('button', { name: 'Create admin account' }).click();
+  await page.getByRole('heading', { name: 'Agent trajectories', level: 1 }).waitFor();
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  assert.equal(await nav.locator('.nav-item.active').innerText(), 'Overview');
+  await page.locator('.ov-row').first().waitFor();
+  assert.equal(await page.locator('.ov-row').count(), 2);
+  await nav.getByRole('button', { name: 'Sessions', exact: true }).click();
   await page.getByRole('heading', { name: 'Sessions', level: 1 }).waitFor();
   await total('2 sessions');
-  const nav = page.getByRole('navigation', { name: 'Main' });
   assert.equal(await nav.locator('.nav-item.active').innerText(), 'Sessions');
   for (const item of ['Steps', 'Messages', 'Search', 'Dashboards']) assert.equal(await nav.getByRole('button', { name: item, exact: true }).count(), 1, item);
   // The time column comes first, written at one width, with the time zone beside the range.
-  assert.deepEqual(await headers(), ['Last activity', 'Session', 'Errors', 'Risks', 'First input', 'Last output', 'Turns', 'Steps', 'Tokens']);
+  assert.deepEqual(await headers(), ['Last activity', 'Session', 'Task outcome', 'Tool errors', 'Risks', 'First input', 'Turns', 'Steps', 'Tokens']);
   // The safety rules have not run on these sessions: their count of risks is a dash.
-  assert.deepEqual((await cells(0)).slice(1), ['2026-11-17 12:00:04', 'Fix the clock test', '1', '-', 'Fix the failing test in tests/clock_test.py 😀', 'Noted: the public API stays unchanged.', '2', '7', '210']);
+  assert.deepEqual((await cells(0)).slice(1), ['2026-11-17 12:00:04', 'Fix the clock test', 'Unreviewed', '1', '-', 'Fix the failing test in tests/clock_test.py 😀', '2', '7', '210']);
   assert.deepEqual((await cells(1)).slice(7), ['2', '5', '150']);
   assert.equal(await page.locator('.ag-tz').innerText(), 'UTC');
   assert.equal(await page.getByLabel('Time range').inputValue(), '7d');
@@ -209,7 +214,7 @@ test('Sessions: search, a condition, sort and columns, all kept in the address',
 
   await addFilter('tool_errors', 'ge', '1');
   await total('1 session');
-  assert.match(await page.locator('.ag-cond').innerText(), /^Errors ≥ 1/);
+  assert.match(await page.locator('.ag-cond').innerText(), /^Tool errors ≥ 1/);
   assert.deepEqual(param('f'), ['tool_errors:ge:1']);
   // A value that is not a number is refused in the form, and nothing is asked of the server.
   await addFilter('turns', 'ge', 'many');
@@ -230,13 +235,14 @@ test('Sessions: search, a condition, sort and columns, all kept in the address',
   await page.getByRole('button', { name: 'Columns' }).click();
   await page.getByRole('group', { name: 'Columns' }).getByLabel('Model').check();
   await page.getByRole('group', { name: 'Columns' }).getByLabel('First input').uncheck();
+  await page.getByRole('group', { name: 'Columns' }).getByLabel('Last output').check();
   await page.keyboard.press('Escape');
-  assert.deepEqual(await headers(), ['Last activity', 'Session', 'Errors', 'Risks', 'Last output', 'Turns', 'Steps', 'Tokens', 'Model']);
-  assert.deepEqual(param('cols'), ['last_event_at,title,tool_errors,safety_risks,last_output,turns,steps,tokens,model']);
+  assert.deepEqual(await headers(), ['Last activity', 'Session', 'Task outcome', 'Tool errors', 'Risks', 'Last output', 'Turns', 'Steps', 'Tokens', 'Model']);
+  assert.deepEqual(param('cols'), ['last_event_at,title,outcome,tool_errors,safety_risks,last_output,turns,steps,tokens,model']);
   // The address holds the whole state.
   await page.reload();
   await total('2 sessions');
-  assert.deepEqual(await headers(), ['Last activity', 'Session', 'Errors', 'Risks', 'Last output', 'Turns', 'Steps', 'Tokens', 'Model']);
+  assert.deepEqual(await headers(), ['Last activity', 'Session', 'Task outcome', 'Tool errors', 'Risks', 'Last output', 'Turns', 'Steps', 'Tokens', 'Model']);
   assert.equal(await page.locator('th[aria-sort="ascending"]').innerText(), 'Steps↑');
 });
 
@@ -270,7 +276,7 @@ test('SQL: the statements behind the page, one read-only section each, with Copy
   await page.getByRole('button', { name: 'SQL', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Generated SQL' });
   assert.deepEqual(await dialog.locator('.ag-stmt h4 > span:first-child').allInnerTexts(), ['Rows', 'Total']);
-  assert.match(await dialog.getByRole('region', { name: 'Rows' }).locator('pre').innerText(), new RegExp(`FROM ${db}\\.agent_sessions s\\nLEFT JOIN [^\\n]+agent_risks[^\\n]+\\nWHERE s\\.kind = 'main'`));
+  assert.match(await dialog.getByRole('region', { name: 'Rows' }).locator('pre').innerText(), new RegExp(`FROM ${db}\\.agent_sessions s\\nLEFT JOIN [^\\n]+agent_risks[^\\n]+\\nLEFT JOIN [\\s\\S]+${db}\\.agent_reviews[\\s\\S]+\\nWHERE s\\.kind = 'main'`));
   assert.equal(await dialog.getByRole('button', { name: 'Copy' }).count(), 2);
   await shot(page, 'a2-sql');
   await page.keyboard.press('Escape');
@@ -282,7 +288,7 @@ test('Export: every matching session as a table or as conversations, with a prev
   await total('1 session');
   await page.getByRole('button', { name: 'Export' }).click();
   const dialog = page.getByRole('dialog', { name: 'Export' });
-  assert.match(await dialog.locator('.ag-dialog-note').innerText(), /Every session that matches: Past 7 days · Errors ≥ 1/);
+  assert.match(await dialog.locator('.ag-dialog-note').innerText(), /Every session that matches · Past 7 days · Tool errors ≥ 1/);
   await dialog.locator('.ag-fmt em', { hasText: '1 row' }).waitFor();
   await dialog.locator('.ag-fmt em', { hasText: /^3 lines at most · 19 message blocks/ }).waitFor();
   assert.match(await dialog.locator('.ag-preview').innerText(), new RegExp(`^last_event_at,session_id,title,[^\\n]+\\n2026-11-17 12:00:04\\.000000,${MAIN_ID},Fix the clock test,1,`));
@@ -307,7 +313,7 @@ test('Steps: one row per step; a row opens the session on that step, and the way
   await page.goto(`${base}/agents/sessions`);
   await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Steps', exact: true }).click();
   await total('12 steps');
-  assert.deepEqual(await headers(), ['Time', 'Session', 'Agent', 'Turn', 'Step', 'Tool calls', 'Status', 'Output', 'Context', 'Latency']);
+  assert.deepEqual(await headers(), ['Time', 'Session', 'Agent', 'Turn', 'Step', 'Tool calls', 'Tool status', 'Output', 'Context', 'Latency']);
   await addFilter('status', 'eq', 'failed');
   await total('1 step');
   assert.deepEqual(await cells(0), ['2026-11-17 10:00:01', 'Fix the clock test', 'main', '1', '1', 'Read tests/clock_test.py, Bash pytest tests/clock_test.py', 'failed', "I'll read the test and run it.", '115 tok', '2.0s']);
@@ -367,7 +373,7 @@ test('the session page: facts, the trajectory as lanes, and a turn as a chat', a
   await page.goto(`${base}/agents/sessions/${MAIN_ID}`);
   await page.getByRole('heading', { name: 'Fix the clock test', level: 1 }).waitFor();
   const facts = await page.locator('.ag-sfacts').innerText();
-  assert.match(facts, /^2026-11-17 10:00:00 to 2026-11-17 12:00:04 · 2 turns · 7 steps · 5 tool calls · 1m 10s active · 210 tokens · peak context 115 · claude-opus-5-5 · contexts partly inferred$/);
+  assert.match(facts, /^2026-11-17 10:00:00 to 2026-11-17 12:00:04 · 2 turns · 7 steps · 5 tool calls · 1m 10s active · 210 tokens excluding cache · peak context 115 · claude-opus-5-5 · contexts partly inferred$/);
   assert.deepEqual(await page.locator('.ag-jump button').allInnerTexts(), ['1 failed call', '1 repeated call', '1 compaction', '1 sub-agent']);
   // A small tree opens with its whole structure: turns, steps, the sub-agent as a branch, the compaction.
   assert.deepEqual(await page.locator('.ag-trow').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.key)), [
@@ -460,7 +466,7 @@ test('a compaction, the Jump to buttons, the arrow keys and the SQL of the selec
 
   await page.getByRole('button', { name: 'SQL', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Generated SQL' });
-  assert.deepEqual(await dialog.locator('.ag-stmt h4 > span:first-child').allInnerTexts(), ['Session', 'Turns', 'Marks', 'Risks', 'Steps', 'Step', 'Input', 'Output', 'Prompt']);
+  assert.deepEqual(await dialog.locator('.ag-stmt h4 > span:first-child').allInnerTexts(), ['Session', 'Turns', 'Marks', 'Risks', 'Memories written', 'Steps', 'Step', 'Input', 'Output', 'Prompt']);
   await page.keyboard.press('Escape');
   // A place that does not exist says so on the right; the lanes stay.
   await page.goto(`${base}/agents/sessions/${MAIN_ID}?sel=${encodeURIComponent(main('s', 3))}`);
@@ -544,6 +550,22 @@ test('a long session: only the rows near the window are drawn, and a long turn c
   await bottom();
   // Steps are numbered through the session: 150 answers, then the 121 steps of this turn.
   await page.locator('.ag-trow.step', { hasText: /^271\s*Reply to the user/ }).waitFor();
+});
+
+test('timeline opens on a late result and retains links that cross the page boundary', async () => {
+  // 150 question/answer pairs, one request, then 120 model/tool pairs and a final response.
+  await page.goto(`${base}/agents/sessions/${LONG_ID}?sel=s:${LONG_ID}:540&view=timeline&event=541`);
+  await page.locator('.tl-row.is-focus').getByText('echo 120', { exact: true }).waitFor();
+  const pager = page.locator('.tl-pages');
+  assert.match(await pager.innerText(), /201–241 of 241/);
+  assert.equal(await page.locator('.tl-row').count(), 41);
+  await pager.getByRole('button', { name: 'Previous' }).click();
+  await pager.filter({ hasText: '1–200 of 241' }).waitFor();
+  assert.equal(await page.locator('.tl-row').count(), 200);
+  assert.match(await page.locator('.tl-row').last().innerText(), /Step 251/);
+  await pager.getByRole('button', { name: 'Next' }).click();
+  await page.locator('.tl-row.is-focus').getByRole('button', { name: /Step 271/ }).click();
+  await pane().getByRole('heading', { name: /^Step 271/ }).waitFor();
 });
 
 test('a model call that starts two sub-agents: each has its own row and opens on its own', async () => {

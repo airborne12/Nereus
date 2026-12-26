@@ -18,9 +18,11 @@ export interface Block {
   toolCallId: string | null;
   isError: boolean | null;
   ts: string;
+  traceId?: string | null;
+  spanId?: string | null;
 }
 
-export interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number }
+export interface Usage { input: number | null; output: number | null; cacheRead: number; cacheWrite: number }
 
 /**
  * A request's context as the source logs it: the first `keep` API messages of the base request,
@@ -41,6 +43,9 @@ export interface SessionRecord {
   runtime: string;
   runtimeVersion: string | null;
   startedAt: string;
+  serviceName?: string | null;
+  userId?: string | null;
+  config?: unknown;
 }
 
 /** A block that does not come from the model: user text, a tool result, an attachment or a summary. */
@@ -53,6 +58,11 @@ export interface CallRecord {
   model: string | null;
   startTs: string;
   endTs: string;
+  /** False when only response timestamps were captured. */
+  timed?: boolean;
+  ttftUs?: number | null;
+  traceId?: string | null;
+  spanId?: string | null;
   usage: Usage | null;
   stopReason: string | null;
   promptHash: string | null;

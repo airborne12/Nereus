@@ -17,7 +17,7 @@ import { AuthStore } from '../src/control/auth/store.ts';
 import { ContentStore } from '../src/control/content/store.ts';
 import { Doris, configFromEnv } from '../src/db/doris.ts';
 import { streamLoad, streamLoadConfigFromEnv } from '../src/db/stream-load.ts';
-import { Leases } from '../src/jobs/leases.ts';
+import { Leases } from '../src/db/leases.ts';
 import { runUntilDone } from '../src/cli/run-rules.ts';
 import { allDueSql, dueSql, RULES_JOB, runRules, type RulesDeps } from '../src/jobs/rules.ts';
 import { IngestKeys } from '../src/rum/http.ts';
@@ -296,4 +296,20 @@ test('--all makes every tree due again, and the passes run each of them once', {
   const report = await runUntilDone((skip) => runRules(deps, skip));
   assert.deepEqual([report.trees, report.risks, report.failed], [5, risks, []]);
   assert.deepEqual([await due(), (await stored()).length], [[], risks]);
+});
+
+test('a rescan drops the evidence of a sub-agent removed from the capture', { skip: !enabled }, async () => {
+  const transcript = writeConfirmations(dir);
+  await importFile(transcript, { doris, db, load: deps.load, force: true });
+  await runRules(deps);
+  assert.ok((await stored()).some((r) => r.session_id === HELPER_ID));
+  rmSync(join(dir, CONFIRM_ID, 'subagents', `${HELPER_ID}.jsonl`));
+  await importFile(transcript, { doris, db, load: deps.load });
+  const path = `/api/agents/sessions/${CONFIRM_ID}`;
+  assert.deepEqual((await get(path)).body.risks, []);
+  const result = await runRules(deps);
+  assert.deepEqual(result.failed, []);
+  assert.equal((await counts())[CONFIRM_ID], 4);
+  assert.equal((await get(path)).body.risks.length, 4);
+  assert.ok(!(await stored()).some((r) => r.session_id === HELPER_ID));
 });

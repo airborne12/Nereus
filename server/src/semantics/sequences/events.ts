@@ -37,7 +37,7 @@ export function eventsCtes(db: string, scope: Scope, name: string, target: 'none
   const targetSql = target === 'none' ? [] : [text
     ? `CASE e.kind WHEN 'tool_call' THEN ${CALL_TARGET} WHEN 'compaction' THEN '' ELSE coalesce(if(m.kind = 'text', m.text, NULL), '') END AS target`
     : `CASE WHEN e.kind = 'tool_call' THEN ${CALL_TARGET} ELSE '' END AS target`];
-  // An input and a reply name their text block. A text said before keeps its first block, so the join has no bound in time.
+  // A legacy import may refer back to a text block from an earlier turn, outside the event range.
   const joins = text ? [`  LEFT JOIN ${db}.agent_messages m ON m.session_id = e.session_id AND m.msg_seq = e.msg_seq AND e.kind IN ('user_input', 'llm_call')`] : [];
   return [[
     `${name} AS (`,

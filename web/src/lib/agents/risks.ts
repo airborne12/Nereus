@@ -31,6 +31,11 @@ export function riskAt(risks: readonly Risk[], param: string | null): number {
   return param === 'first' ? 0 : risks.findIndex((r) => riskKey(r) === param);
 }
 
+/** A transcript orders tool requests even when a single response issued them together. */
+export function issuedTogether(a: RiskStep | undefined, b: RiskStep): boolean {
+  return a?.kind === 'call' && b.kind === 'call' && a.call != null && a.call === b.call;
+}
+
 /** The row an event of a risk opens: the turn of an input, the model call of a tool call or a reply, a compaction. */
 export function eventKey(sid: string, s: RiskStep): string {
   if (s.kind === 'user') return turnKey(sid, s.turn);

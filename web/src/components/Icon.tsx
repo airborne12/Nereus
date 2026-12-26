@@ -3,12 +3,16 @@
 export type IconName =
   | 'table' | 'floppy' | 'chart' | 'bell' | 'laptop' | 'sitemap' | 'grid' | 'settings' | 'collapse' | 'expand'
   | 'play' | 'bolt' | 'code' | 'close' | 'filter' | 'search' | 'copy' | 'plus' | 'minus' | 'columns' | 'wrap' | 'download' | 'pause'
-  | 'chevron-down' | 'chevron-right' | 'pin' | 'maximize' | 'link' | 'route' | 'sequence' | 'judge';
+  | 'chevron-down' | 'chevron-right' | 'pin' | 'maximize' | 'link' | 'route' | 'sequence' | 'judge' | 'memory' | 'overview' | 'book' | 'refresh';
 
 const PATHS: Record<IconName, string> = {
+  overview: 'M3 4h7v9H3zM14 4h7v5h-7zM14 13h7v7h-7zM3 17h7v3H3z',
+  book: 'M12 6Q7 3 3 5v14q4-2 9 1 5-3 9-1V5q-4-2-9 1v14',
+  refresh: 'M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-15-3M4 13a8 8 0 0 0 15 3',
   table: 'M3 5h18v14H3zM3 10h18M9 10v9',
   sequence: 'M3 7h4v4H3zM10 13h4v4h-4zM17 7h4v4h-4zM7 9h2l1 4M14 15h2l1-4',
   judge: 'M12 4v16M5 20h14M6 7h12M6 7l-3 6a3 3 0 0 0 6 0zM18 7l-3 6a3 3 0 0 0 6 0z',
+  memory: 'M6 3h9l4 4v14H6zM15 3v4h4M9 11h7M9 14h7M9 17h4',
   floppy: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
   chart: 'M4 19h16M7 16l3-5 3 3 4-7',
   bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0',

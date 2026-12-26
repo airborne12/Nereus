@@ -3,8 +3,8 @@
 //   node src/cli/import-transcripts.ts [--force] <dir-or-file>...
 //
 // A directory is searched two levels deep for <session>.jsonl files; each session's sub-agents are
-// read from <session>/subagents/. A file whose size and modification time match the stored cursor
-// is skipped unless --force is given. Doris is reached through DORIS_HOST, DORIS_PORT, DORIS_USER,
+// read from <session>/subagents/. Trees whose file metadata matches the stored cursor are skipped
+// unless --force is given. Doris is reached through DORIS_HOST, DORIS_PORT, DORIS_USER,
 // DORIS_PASSWORD, DORIS_DB and DORIS_BE_HTTP_URL.
 
 import { randomUUID } from 'node:crypto';
@@ -14,12 +14,14 @@ import { escape } from 'mysql2';
 import { Doris, configFromEnv } from '../db/doris.ts';
 import { streamLoad, streamLoadConfigFromEnv } from '../db/stream-load.ts';
 import { readTranscript, type TranscriptResult } from '../semantics/adapters/claude-transcript.ts';
-import { type Branch, sessionRows, totalsFromRows, totalsSql } from '../semantics/ingest/totals.ts';
-import { batches, labelFor, type Load, writeBranch } from '../semantics/ingest/writer.ts';
+import type { Branch } from '../semantics/ingest/totals.ts';
+import { storeTree } from '../semantics/ingest/tree.ts';
+import type { Load } from '../semantics/ingest/writer.ts';
+import { sha256 } from '../semantics/trajectory/hash.ts';
 import type { Normalised, SessionRecord } from '../semantics/trajectory/model.ts';
 import { normalise } from '../semantics/trajectory/normalise.ts';
 
-export interface Tree { branches: Branch[]; normalised: Normalised[]; skipped: Record<string, number>; malformed: number; unresolved: number }
+export interface Tree { branches: Branch[]; normalised: Normalised[]; revision: string; skipped: Record<string, number>; malformed: number; unresolved: number }
 export interface ImportReport {
   session: string; status: 'imported' | 'unchanged'; branches: number; events: number; messages: number;
   skipped: Record<string, number>; malformed: number; unresolved: number;
@@ -44,12 +46,24 @@ export async function findTranscripts(paths: readonly string[], depth = 2): Prom
   return found;
 }
 
+const subagents = (file: string) => join(dirname(file), basename(file, '.jsonl'), 'subagents');
+const namesIn = (dir: string) => readdir(dir).catch((e: NodeJS.ErrnoException) => {
+  if (e.code === 'ENOENT') return [] as string[];
+  throw e;
+});
+
+/** Cheap skip check. The content revision is computed separately, from bytes actually read. */
 export async function cursorOf(file: string): Promise<string> {
   const s = await stat(file);
-  return JSON.stringify({ bytes: s.size, mtimeMs: Math.trunc(s.mtimeMs) });
+  const dir = subagents(file);
+  const files = (await namesIn(dir)).filter((f) => /\.(jsonl|meta\.json)$/.test(f)).sort();
+  const children = await Promise.all(files.map(async (name) => {
+    const child = await stat(join(dir, name));
+    return [name, child.size, child.mtimeMs, child.ctimeMs];
+  }));
+  return JSON.stringify({ bytes: s.size, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs, children: sha256(JSON.stringify(children)) });
 }
 
-const readLines = async (file: string) => (await readFile(file, 'utf8')).split('\n');
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 function record(id: string, rootId: string, r: TranscriptResult, extra: Partial<SessionRecord>): SessionRecord {
@@ -59,13 +73,22 @@ function record(id: string, rootId: string, r: TranscriptResult, extra: Partial<
 
 export async function readTree(file: string): Promise<Tree> {
   const id = basename(file, '.jsonl');
-  const main = readTranscript(await readLines(file));
+  const sources: [string, string][] = [];
+  const source = async (path: string, optional = false) => {
+    const content = await readFile(path, 'utf8').catch((e: NodeJS.ErrnoException) => {
+      if (optional && e.code === 'ENOENT') return '{}';
+      throw e;
+    });
+    sources.push([basename(path), sha256(content)]);
+    return content;
+  };
+  const main = readTranscript((await source(file)).split('\n'));
   const read: { result: TranscriptResult; record: SessionRecord }[] = [{ result: main, record: record(id, id, main, {}) }];
-  const subDir = join(dirname(file), id, 'subagents');
-  const subFiles = (await readdir(subDir).catch(() => [] as string[])).filter((n) => n.endsWith('.jsonl')).sort();
+  const subDir = subagents(file);
+  const subFiles = (await namesIn(subDir)).filter((n) => n.endsWith('.jsonl')).sort();
   for (const f of subFiles) {
-    const meta = JSON.parse(await readFile(join(subDir, f.replace(/\.jsonl$/, '.meta.json')), 'utf8').catch(() => '{}')) as Record<string, unknown>;
-    const result = readTranscript(await readLines(join(subDir, f)));
+    const meta = JSON.parse(await source(join(subDir, f.replace(/\.jsonl$/, '.meta.json')), true)) as Record<string, unknown>;
+    const result = readTranscript((await source(join(subDir, f))).split('\n'));
     read.push({ result, record: record(basename(f, '.jsonl'), id, result, {
       kind: 'subagent', parentId: id, spawnToolCallId: str(meta.toolUseId), agentName: str(meta.agentType),
       title: str(meta.description) ?? result.title, startedAt: result.startedAt ?? main.startedAt ?? new Date(0).toISOString(),
@@ -81,21 +104,8 @@ export async function readTree(file: string): Promise<Tree> {
   });
   const skipped: Record<string, number> = {};
   for (const x of read) for (const [k, v] of Object.entries(x.result.skipped)) skipped[k] = (skipped[k] ?? 0) + v;
-  return { branches, normalised: normalised.map((n, i) => ({ ...n, session: branches[i]!.record })), skipped,
+  return { branches, revision: sha256(JSON.stringify(sources)), normalised: normalised.map((n, i) => ({ ...n, session: branches[i]!.record })), skipped,
     malformed: read.reduce((a, x) => a + x.result.malformed, 0), unresolved: read.reduce((a, x) => a + x.result.unresolved, 0) };
-}
-
-/**
- * Deletes the stored rows of a session tree before it is written again, so that rows the transcript
- * no longer produces (renumbered or dropped) do not stay. The session rows go too, so an import that
- * fails part-way is redone by the next run. Prompts are shared between sessions and kept.
- */
-async function removeTree(doris: Doris, db: string, rootId: string, ids: readonly string[]): Promise<void> {
-  const stored = await doris.query(`SELECT session_id FROM ${db}.agent_sessions WHERE root_id = ${escape(rootId)}`);
-  const all = [...new Set([rootId, ...ids, ...stored.map((r) => String(r.session_id))])].map((x) => escape(x)).join(', ');
-  for (const t of ['agent_events', 'agent_messages', 'agent_contexts', 'agent_sessions']) {
-    await doris.query(`DELETE FROM ${db}.${t} WHERE session_id IN (${all})`);
-  }
 }
 
 export async function importFile(file: string, deps: { doris: Doris; db: string; load: Load; force?: boolean }): Promise<ImportReport> {
@@ -103,20 +113,17 @@ export async function importFile(file: string, deps: { doris: Doris; db: string;
   const cursor = await cursorOf(file);
   if (!deps.force) {
     const [row] = await deps.doris.query(`SELECT source_cursor FROM ${deps.db}.agent_sessions WHERE session_id = ${escape(id)}`);
-    if (row && row.source_cursor === cursor) {
+    const saved = String(row?.source_cursor ?? '');
+    const storedMetadata = /^v2:[a-f0-9]{64}:(.*)$/.exec(saved)?.[1];
+    if (storedMetadata === cursor) {
       return { session: id, status: 'unchanged', branches: 0, events: 0, messages: 0, skipped: {}, malformed: 0, unresolved: 0 };
     }
   }
   const tree = await readTree(file);
-  await removeTree(deps.doris, deps.db, id, tree.branches.map((b) => b.record.id));
-  const run = randomUUID();
-  for (const n of tree.normalised) await writeBranch(deps.load, n, run);
-  const totals = totalsFromRows(await deps.doris.query(totalsSql(deps.db, tree.branches.map((b) => b.record.id))));
-  const rows = sessionRows(tree.branches, totals, cursor);
-  for (const [i, part] of batches(rows).entries()) await deps.load('agent_sessions', labelFor('agent_sessions', id, i, part, run), part);
+  if (await cursorOf(file) !== cursor) throw new Error('transcripts changed while reading this tree, retry the import');
+  const stored = await storeTree(deps, id, tree.branches, tree.normalised, `v2:${tree.revision}:${cursor}`);
   return {
-    session: id, status: 'imported', branches: tree.branches.length,
-    events: tree.normalised.reduce((a, n) => a + n.events.length, 0), messages: tree.normalised.reduce((a, n) => a + n.messages.length, 0),
+    session: id, status: 'imported', ...stored,
     skipped: tree.skipped, malformed: tree.malformed, unresolved: tree.unresolved,
   };
 }
@@ -132,24 +139,40 @@ function line(r: ImportReport): string {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const force = args.includes('--force');
-  const paths = args.filter((a) => a !== '--force');
+  const watchIdx = args.indexOf('--watch');
+  const watchSec = watchIdx >= 0 ? (args[watchIdx + 1] && /^\d+$/.test(args[watchIdx + 1]!) ? Number(args[watchIdx + 1]) : 5) : 0;
+  const paths = args.filter((a, i) => a !== '--force' && a !== '--watch' && !(watchIdx >= 0 && i === watchIdx + 1 && /^\d+$/.test(a)));
   if (paths.length === 0) {
-    console.error('usage: node src/cli/import-transcripts.ts [--force] <dir-or-file>...');
+    console.error('usage: node src/cli/import-transcripts.ts [--force] [--watch [seconds]] <dir-or-file>...');
     process.exit(2);
   }
   const doris = new Doris(configFromEnv());
   const db = process.env.DORIS_DB ?? 'otel';
   const cfg = streamLoadConfigFromEnv();
   const load: Load = (table, label, rows) => streamLoad(cfg, db, table, label, rows);
-  let failed = 0;
-  for (const file of await findTranscripts(paths)) {
-    try {
-      console.log(line(await importFile(file, { doris, db, load, force })));
-    } catch (e) {
-      failed += 1;
-      console.error(`${file}: ${(e as Error).message}`);
+  let stopped = false;
+  const stop = () => { stopped = true; };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  let firstPass = true;
+  do {
+    let failed = 0;
+    for (const file of await findTranscripts(paths)) {
+      if (stopped) break;
+      try {
+        const rep = await importFile(file, { doris, db, load, force: force && firstPass });
+        if (!watchSec || rep.status === 'imported') console.log(line(rep));
+      } catch (e) {
+        failed += 1;
+        console.error(`${file}: ${(e as Error).message}`);
+      }
     }
-  }
+    firstPass = false;
+    if (!watchSec) {
+      process.exitCode = failed ? 1 : 0;
+      break;
+    }
+    if (!stopped) await new Promise((r) => setTimeout(r, Math.max(1, watchSec) * 1000));
+  } while (!stopped);
   await doris.close();
-  process.exitCode = failed ? 1 : 0;
 }

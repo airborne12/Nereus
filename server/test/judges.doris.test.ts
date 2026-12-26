@@ -126,7 +126,7 @@ test('the model reads the request of the turn and the steps up to the judged one
   assert.equal((await read({ kind: 'turn' })).text, before.text, 'the whole turn up to the step is the same here');
 });
 
-test('an answer said twice in a session is read in both turns, though the import stores it once', { skip: !enabled }, async () => {
+test('an answer said twice in a session is read at its occurrence in each turn', { skip: !enabled }, async () => {
   const calls = await doris.query(`SELECT parent_seq FROM ${db}.agent_events WHERE session_id = '${REPEAT_ID}' AND kind = 'tool_call' ORDER BY seq`);
   const [second] = await readSteps({ doris, db }, { reads: { kind: 'step' } }, [{ session_id: REPEAT_ID, seq: Number(calls[1]!.parent_seq) }]);
   assert.equal(second!.text, '<request>\nyes, go ahead\n</request>\n<step judged="true">\nCalled Bash: rm -rf build\nResult: ok\n</step>');

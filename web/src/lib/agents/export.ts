@@ -10,6 +10,14 @@ const CONVERSATIONS: FormatDef = {
   id: 'jsonl', name: 'Conversations', type: '.jsonl',
   about: 'One line per session and sub-agent session between two compactions: the messages with their roles, as the model had them.',
 };
+export const TRAINING: FormatDef = {
+  id: 'training', name: 'RFT / SFT trajectories', type: '.jsonl',
+  about: 'Curated trajectories with message roles, assistant loss mask, context fidelity and provenance. Supports thinking chains, sub-agents and secret redaction.',
+};
+export const DPO: FormatDef = {
+  id: 'dpo', name: 'DPO preference pairs', type: '.jsonl',
+  about: 'Paired chosen (successful/clean) vs rejected (failed/flagged) attempts on the same task, split into shared prompt and diverging continuations.',
+};
 
 /** The formats a page exports: every page as a table, the Sessions page also as conversations. */
 export const formatsOf = (page: TableName): FormatDef[] => (page === 'sessions' ? [TABLE, CONVERSATIONS] : [TABLE]);
@@ -22,6 +30,7 @@ export function recordsOf(format: ExportFormat, size: ExportSize['size']): numbe
 /** The size of an export in words. */
 export function countsText(format: ExportFormat, size: ExportSize['size']): string {
   if (format === 'csv') return plural(num(size.rows), 'row');
+  if (format === 'dpo') return `${plural(num(size.parts), 'pair')} · ${plural(num(size.sessions), 'session')} · ${fileSize(num(size.bytes))}`;
   return `${plural(num(size.parts), 'line')} at most · ${plural(num(size.blocks), 'message block')} · ${fileSize(num(size.bytes))}`;
 }
 

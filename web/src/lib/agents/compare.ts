@@ -117,7 +117,7 @@ export function toolsLabel(tools: string): string {
 }
 
 /** A fact the comparison lists: its label, its value, how it is written, and how a difference is written. */
-interface Fact { label: string; value: (s: Row) => number | string; show: (v: number | string) => string; kind: 'number' | 'text' | 'none' }
+interface Fact { label: string; value: (s: Row) => number | string | null; show: (v: number | string) => string; kind: 'number' | 'text' | 'none' }
 
 const count = (v: number | string): string => String(v);
 export const FACTS: readonly Fact[] = [
@@ -129,15 +129,21 @@ export const FACTS: readonly Fact[] = [
   { label: 'Sub-agents', value: (s) => num(s.subagents), show: count, kind: 'number' },
   { label: 'Compactions', value: (s) => num(s.compactions), show: count, kind: 'number' },
   { label: 'Active time', value: (s) => num(s.active_us), show: (v) => duration(Number(v)), kind: 'number' },
-  { label: 'Tokens', value: (s) => num(s.input_tokens) + num(s.output_tokens), show: (v) => tokens(Number(v)), kind: 'number' },
-  { label: 'Peak context', value: (s) => num(s.peak_ctx_tokens), show: (v) => `${tokens(Number(v))} tok`, kind: 'number' },
+  { label: 'Tokens', value: (s) => s.input_tokens == null || s.output_tokens == null ? null : num(s.input_tokens) + num(s.output_tokens), show: (v) => tokens(Number(v)), kind: 'number' },
+  { label: 'Peak context', value: (s) => s.peak_ctx_tokens == null ? null : num(s.peak_ctx_tokens), show: (v) => `${tokens(Number(v))} tok`, kind: 'number' },
 ];
+
+export function factText(f: Fact, row: Row): string {
+  const value = f.value(row);
+  return value == null ? '—' : f.show(value);
+}
 
 /** How session B differs from session A in one fact: `+12`, `−3.5s`, `same`, `differs`; empty where a difference says nothing. */
 export function delta(f: Fact, a: Row, b: Row): string {
   if (f.kind === 'none') return '';
   const x = f.value(a);
   const y = f.value(b);
+  if (x == null || y == null) return '—';
   if (f.kind === 'text') return x === y ? 'same' : 'differs';
   if (x === y) return '0';
   // The size of a difference is written like the values above it.

@@ -4,7 +4,7 @@
 
 import { argsHash, blockHash, canonicalJson } from './hash.ts';
 import {
-  type Block, type CallRecord, type CaptureRecord, type CompactionRecord, type ContextRow, type CtxChange, dorisTime, type ErrorRecord,
+  type Block, type CallRecord, type CaptureRecord, type CompactionRecord, type ContextDelta, type ContextRow, type CtxChange, dorisTime, type ErrorRecord,
   type EventKind, type EventRow, type MessageRow, type Normalised, type PromptRecord, type PromptRow, type SessionRecord,
 } from './model.ts';
 import { resourceOf } from './resource.ts';
@@ -23,12 +23,18 @@ export function cutUtf8(text: string, limit: number): { text: string; cut: boole
   return { text: buf.subarray(0, end).toString('utf8'), cut: true };
 }
 
+interface Range { from: number; to: number }
+function extendRanges(ranges: Range[], m: number) {
+  const last = ranges.at(-1);
+  if (last && m === last.to + 1) last.to = m;
+  else ranges.push({ from: m, to: m });
+}
+
 /** Message numbers as inclusive runs of consecutive numbers, in list order. */
-export function toRanges(msgs: readonly number[]): { from: number; to: number }[] {
-  return msgs.reduce<{ from: number; to: number }[]>((out, m) => {
-    const last = out[out.length - 1];
-    return last && m === last.to + 1 ? [...out.slice(0, -1), { from: last.from, to: m }] : [...out, { from: m, to: m }];
-  }, []);
+export function toRanges(msgs: readonly number[]): Range[] {
+  const ranges: Range[] = [];
+  for (const m of msgs) extendRanges(ranges, m);
+  return ranges;
 }
 
 function blankEvent(sid: string, seq: number, ts: string, turn: number, step: number, kind: EventKind, gapUs: number): EventRow {
@@ -48,7 +54,19 @@ const commonPrefix = (a: readonly number[], b: readonly number[]): number => {
   return n;
 };
 
-interface Context { blocks: number[]; change: CtxChange; exact: boolean; request: string | null }
+interface Context {
+  blocks: number[]; seen: Set<number>; ranges: Range[];
+  prefix: number; change: CtxChange; exact: boolean; request: string | null;
+}
+interface Slot { position: number; blocks: number[]; complete: boolean }
+interface RequestInput { size: number; slots: Slot[] }
+
+function include(ctx: Context, m: number) {
+  if (ctx.seen.has(m)) { ctx.exact = false; return; }
+  ctx.seen.add(m);
+  ctx.blocks.push(m);
+  extendRanges(ctx.ranges, m);
+}
 
 export function normalise(session: SessionRecord, records: readonly CaptureRecord[]): Normalised {
   const sid = session.id;
@@ -56,20 +74,23 @@ export function normalise(session: SessionRecord, records: readonly CaptureRecor
   const events = new Map<number, EventRow>();
   const contexts: ContextRow[] = [];
   const prompts = new Map<string, PromptRow>();
-  const hashToMsg = new Map<string, number>();
   const apiOrdinal = new Map<string, number>();
   const blocksOf = new Map<string, number[]>();
   const toolCalls = new Map<string, number>();
   const startMs = new Map<number, number>();
   const firstByArgs = new Map<string, number>();
-  // The API messages of each request seen; null marks a message whose content is unknown.
-  const requests = new Map<string, (string[] | null)[]>();
+  // A retained prefix counts API messages, including unknown ones. Store only
+  // observed slots, with their original positions and the blocks available then.
+  const requests = new Map<string, RequestInput>();
+  const lastUse = new Map<string, ContextDelta>();
+  for (const r of records) {
+    if (r.type === 'call' && r.context?.base != null) lastUse.set(r.context.base, r.context);
+  }
   const history: number[] = [];
-  const inHistory = new Set<number>();
   const n = { seq: 0, msg: 0, turn: 0, step: 0 };
   let lastEndMs: number | null = null;
   let turnInput: number | null = null;
-  let lastCall: { request: string | null; blocks: number[] } | null = null;
+  let lastCall: Context | null = null;
   let compactedSince = false;
   let lastCompaction: number | null = null;
 
@@ -79,50 +100,84 @@ export function normalise(session: SessionRecord, records: readonly CaptureRecor
   function addBlock(b: Block, eventSeq: number | null): number {
     if (!apiOrdinal.has(b.apiMsg)) apiOrdinal.set(b.apiMsg, apiOrdinal.size + 1);
     const hash = blockHash(b.role, b.kind, b.text, b.payload, b.toolCallId);
-    const known = hashToMsg.get(hash);
-    const m = known ?? ++n.msg;
-    if (known === undefined) {
-      hashToMsg.set(hash, m);
-      const bytes = Buffer.byteLength(b.text, 'utf8');
-      const cut = cutUtf8(b.text, TEXT_LIMIT);
-      messages.set(m, {
-        session_id: sid, msg_seq: m, ts: dorisTime(b.ts), content_hash: hash, msg_role: b.role, kind: b.kind,
-        api_msg: apiOrdinal.get(b.apiMsg)!, event_seq: eventSeq, tool_name: b.toolName, tool_call_id: b.toolCallId,
-        is_error: b.isError, bytes, tokens: Math.ceil(bytes / 4), truncated: cut.cut, text: cut.text, payload: b.payload ?? null,
-      });
-    }
+    // Sharing a block between requests is safe. Sharing it between occurrences loses
+    // the second turn's event, timestamp and supervision target when the text repeats.
+    const m = ++n.msg;
+    const bytes = Buffer.byteLength(b.text, 'utf8');
+    const cut = cutUtf8(b.text, TEXT_LIMIT);
+    messages.set(m, {
+      session_id: sid, msg_seq: m, ts: dorisTime(b.ts), content_hash: hash, msg_role: b.role, kind: b.kind,
+      api_msg: apiOrdinal.get(b.apiMsg)!, event_seq: eventSeq, tool_name: b.toolName, tool_call_id: b.toolCallId,
+      is_error: b.isError, bytes, tokens: Math.ceil(bytes / 4), truncated: cut.cut, text: cut.text, payload: b.payload ?? null,
+    });
     const list = blocksOf.get(b.apiMsg);
     if (!list) blocksOf.set(b.apiMsg, [m]);
-    else if (!list.includes(m)) list.push(m);
-    if (!inHistory.has(m)) { inHistory.add(m); history.push(m); }
+    else list.push(m);
+    history.push(m);
     return m;
   }
 
   function contextOf(c: CallRecord): Context {
     const d = c.context;
-    if (!d) return { blocks: [...history], change: compactedSince ? 'compact' : lastCall ? 'append' : 'fresh', exact: false, request: null };
-    const base = d.base === null ? [] : requests.get(d.base);
-    const baseLen = base?.length ?? 0;
-    const kept = base ? base.slice(0, d.keep) : new Array<null>(d.keep).fill(null);
-    const units = [...kept, ...d.tail];
-    requests.set(d.request, units);
-    const seen = new Set<number>();
-    const blocks: number[] = [];
-    for (const key of units.flatMap((u) => u ?? [])) {
-      for (const m of blocksOf.get(key) ?? []) if (!seen.has(m)) { seen.add(m); blocks.push(m); }
+    const base = d?.base == null ? undefined : requests.get(d.base);
+    // For a full prefix of the immediately preceding request, only visit the
+    // new messages. The rows written for earlier calls contain copied endpoints.
+    const append = d ? base && d.base === lastCall?.request && d.keep === base.size : lastCall?.request === null;
+    const reuse = append && !compactedSince ? lastCall : null;
+    const ctx: Context = reuse
+      ? { ...reuse, prefix: reuse.blocks.length, change: 'append', request: d?.request ?? null }
+      : { blocks: [], seen: new Set(), ranges: [], prefix: 0, exact: true, request: d?.request ?? null,
+          change: compactedSince ? 'compact' : !lastCall || d?.base === null ? 'fresh' : 'append' };
+    if (!d) {
+      for (let i = ctx.prefix; i < history.length; i++) include(ctx, history[i]!);
+      ctx.exact = false;
+    } else {
+      readSlots(d, base, ctx, !!reuse);
     }
-    const change: CtxChange = compactedSince ? 'compact' : d.base === null ? 'fresh'
-      : d.base === lastCall?.request && d.keep === baseLen ? 'append' : d.keep < baseLen ? 'truncate' : 'append';
-    return { blocks, change, exact: d.exact && base !== undefined && units.every((u) => u !== null), request: d.request };
+    if (!reuse && lastCall) {
+      ctx.prefix = commonPrefix(lastCall.blocks, ctx.blocks);
+      if (ctx.change === 'append' && ctx.prefix < lastCall.blocks.length) ctx.change = 'truncate';
+    }
+    return ctx;
+  }
+
+  function readSlots(d: ContextDelta, base: RequestInput | undefined, ctx: Context, extend: boolean) {
+    const size = d.keep + d.tail.length;
+    if (!Number.isSafeInteger(size) || d.keep < 0) throw new Error('invalid context prefix length');
+    // Reuse the prefix on its last read. A long append-only conversation needs
+    // just one live array. Copy only when another request still needs this base.
+    const consume = d.base !== null && lastUse.get(d.base) === d;
+    const slots = base ? (consume ? base.slots : base.slots.slice()) : [];
+    if (consume && d.base !== null) requests.delete(d.base);
+    while (slots.length && slots[slots.length - 1]!.position >= d.keep) slots.pop();
+    const start = extend ? slots.length : 0;
+    d.tail.forEach((keys, i) => {
+      if (!keys) return;
+      const slot: Slot = { position: d.keep + i, blocks: [], complete: true };
+      for (const key of keys) {
+        const run = blocksOf.get(key);
+        if (!run) slot.complete = false;
+        else for (const m of run) slot.blocks.push(m);
+      }
+      slots.push(slot);
+    });
+    if (lastUse.has(d.request)) requests.set(d.request, { size, slots });
+    ctx.exact &&= d.exact && (d.base === null || base !== undefined) && slots.length === size;
+    if (ctx.change === 'append' && base && d.keep < base.size) ctx.change = 'truncate';
+    for (let i = start; i < slots.length; i++) {
+      const slot = slots[i]!;
+      if (!slot.complete) ctx.exact = false;
+      for (const m of slot.blocks) include(ctx, m);
+    }
   }
 
   function writeContext(seq: number, ts: string, ctx: Context): void {
-    const row = (rel: 'in' | 'out') => (r: { from: number; to: number }, pos: number): ContextRow =>
-      ({ session_id: sid, seq, rel, pos, ts: dorisTime(ts), from_msg: r.from, to_msg: r.to });
-    contexts.push(...toRanges(ctx.blocks).map(row('in')));
+    const time = dorisTime(ts);
+    const write = (rel: 'in' | 'out') => (r: Range, pos: number) =>
+      contexts.push({ session_id: sid, seq, rel, pos, ts: time, from_msg: r.from, to_msg: r.to });
+    ctx.ranges.forEach(write('in'));
     if (ctx.change === 'append' || !lastCall) return;
-    const kept = new Set(ctx.blocks);
-    contexts.push(...toRanges(lastCall.blocks.filter((m) => !kept.has(m))).map(row('out')));
+    toRanges(lastCall.blocks.filter((m) => !ctx.seen.has(m))).forEach(write('out'));
   }
 
   function addToolCalls(c: CallRecord, llmSeq: number, msgs: number[], inCtx: Set<number>): void {
@@ -130,13 +185,15 @@ export function normalise(session: SessionRecord, records: readonly CaptureRecor
       if (b.kind !== 'tool_use' || !b.toolName) return;
       const seq = ++n.seq;
       const hash = argsHash(b.toolName, b.payload);
-      const first = firstByArgs.get(hash);
-      if (first === undefined) firstByArgs.set(hash, seq);
+      const prior = firstByArgs.get(hash);
+      if (prior === undefined) firstByArgs.set(hash, seq);
+      const first = prior != null && prior < llmSeq ? prior : undefined;
       const earlier = first === undefined ? undefined : events.get(first);
       events.set(seq, {
         ...blankEvent(sid, seq, c.endTs, n.turn, n.step, 'tool_call', 0), parent_seq: llmSeq, name: b.toolName, tool_call_id: b.toolCallId,
         resource: resourceOf(b.toolName, b.payload), args: b.payload ?? null, args_hash: hash, repeat_of: first ?? null,
         repeat_visible: earlier ? earlier.result_msg !== null && inCtx.has(earlier.result_msg) : null, msg_seq: msgs[i] ?? null,
+        trace_id: b.traceId ?? c.traceId ?? null, span_id: b.spanId ?? null,
       });
       startMs.set(seq, Date.parse(c.endTs));
       if (b.toolCallId) toolCalls.set(b.toolCallId, seq);
@@ -155,16 +212,18 @@ export function normalise(session: SessionRecord, records: readonly CaptureRecor
     const said = msgs[c.blocks.findIndex((b) => b.kind === 'text')];
     events.set(seq, {
       ...blankEvent(sid, seq, c.startTs, n.turn, n.step, 'llm_call', gapUs(begin)), name: c.model, status: 'ok',
-      end_ts: dorisTime(c.endTs), duration_us: Math.max(0, (end - begin) * 1000), model: c.model, stop_reason: c.stopReason,
+      end_ts: dorisTime(c.endTs), duration_us: c.timed === false || end < begin ? null : (end - begin) * 1000,
+      ttft_us: c.ttftUs ?? null, model: c.model, stop_reason: c.stopReason,
       request_id: c.requestId, input_tokens: c.usage?.input ?? null, output_tokens: c.usage?.output ?? null,
       cache_read_tokens: c.usage?.cacheRead ?? null, cache_write_tokens: c.usage?.cacheWrite ?? null,
-      ctx_msgs: ctx.blocks.length, ctx_prefix: commonPrefix(lastCall?.blocks ?? [], ctx.blocks), ctx_change: ctx.change,
+      ctx_msgs: ctx.blocks.length, ctx_prefix: ctx.prefix, ctx_change: ctx.change,
       ctx_exact: ctx.exact, prompt_hash: c.promptHash, msg_seq: said ?? msgs[0] ?? null,
+      trace_id: c.traceId ?? null, span_id: c.spanId ?? null,
     });
     ended(end);
-    lastCall = { request: ctx.request, blocks: ctx.blocks };
+    lastCall = ctx;
     compactedSince = false;
-    addToolCalls(c, seq, msgs, new Set(ctx.blocks));
+    addToolCalls(c, seq, msgs, ctx.seen);
   }
 
   function onInput(b: Block, opensTurn: boolean): void {
@@ -174,9 +233,11 @@ export function normalise(session: SessionRecord, records: readonly CaptureRecor
       const call = callSeq === undefined ? undefined : events.get(callSeq);
       const m = addBlock({ ...b, toolName: call?.name ?? b.toolName }, callSeq ?? null);
       if (!call || callSeq === undefined) return;
+      const start = startMs.get(callSeq);
       events.set(callSeq, {
         ...call, status: b.isError ? 'error' : 'ok', error: b.isError ? cutUtf8(b.text, ERROR_LIMIT).text : null,
-        end_ts: dorisTime(b.ts), duration_us: Math.max(0, (at - (startMs.get(callSeq) ?? at)) * 1000), result_msg: m,
+        end_ts: dorisTime(b.ts), duration_us: start != null && at >= start ? (at - start) * 1000 : null, result_msg: m,
+        trace_id: b.traceId ?? call.trace_id, span_id: b.spanId ?? call.span_id,
       });
       ended(at);
       return;
@@ -202,7 +263,6 @@ export function normalise(session: SessionRecord, records: readonly CaptureRecor
     compactedSince = true;
     lastCompaction = seq;
     history.length = 0;
-    inHistory.clear();
   }
 
   function onError(r: ErrorRecord): void {

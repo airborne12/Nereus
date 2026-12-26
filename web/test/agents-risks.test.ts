@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Risk, RuleInfo } from '../src/api/agents.ts';
 import { openTarget, RISKS, SESSIONS, sessionUrl, shownColumns } from '../src/lib/agents/pages.ts';
-import { judgmentBox, judgmentLabel, riskAt, riskKey, riskMarks, riskRowKey, rulePicture, stepSaid } from '../src/lib/agents/risks.ts';
+import { issuedTogether, judgmentBox, judgmentLabel, riskAt, riskKey, riskMarks, riskRowKey, rulePicture, stepSaid } from '../src/lib/agents/risks.ts';
 
 const risk = (rule: string, first: number | string, steps: Risk['steps'] = []): Risk =>
   ({
@@ -87,11 +87,19 @@ test('a rule drawn: what must come first in green, what is not allowed in red', 
 test('the Risks page and the Risks column of Sessions', () => {
   assert.deepEqual(shownColumns(RISKS, null), ['ts', 'title', 'turn', 'judgment', 'rule_name', 'what']);
   assert.deepEqual(RISKS.columns.filter((c) => !c.shown).map((c) => c.label), ['Agent', 'Why it counts']);
-  assert.deepEqual(shownColumns(SESSIONS, null).slice(0, 5), ['last_event_at', 'title', 'tool_errors', 'safety_risks', 'first_input']);
+  assert.deepEqual(shownColumns(SESSIONS, null).slice(0, 6), ['last_event_at', 'title', 'outcome', 'tool_errors', 'safety_risks', 'first_input']);
   // A row of Risks opens its session on that risk; a session's count opens it on its first risk.
   const row = { session_id: 'agent-h1', root_id: 'fx', rule: 'deny', first_seq: '31' };
   assert.deepEqual(openTarget('risks', row), { root: 'fx', sel: null, risk: 'agent-h1:deny:31' });
   assert.equal(sessionUrl('fx', null, null, 'agent-h1:deny:31'), '/agents/sessions/fx?risk=agent-h1%3Adeny%3A31');
   assert.equal(sessionUrl('fx', 's:fx:3', 'fx;t1', null), '/agents/sessions/fx?sel=s%3Afx%3A3&marks=fx%3Bt1');
   assert.equal(sessionUrl('fx', null, null, 'first'), '/agents/sessions/fx?risk=first');
+});
+
+test('a matched sequence distinguishes calls from one response from a later decision', () => {
+  const a = { kind: 'call' as const, seq: 3, call: 2, turn: 1, step: 1, what: 'Read', status: 'ok', target: 'test.py' };
+  assert.equal(issuedTogether(a, { ...a, seq: 4, what: 'Edit' }), true);
+  assert.equal(issuedTogether(a, { ...a, seq: 6, call: 5, step: 2 }), false);
+  assert.equal(issuedTogether({ ...a, call: null }, { ...a, call: null }), false);
+  assert.equal(issuedTogether(undefined, a), false);
 });

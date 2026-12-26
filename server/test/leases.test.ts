@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { after, before, test } from 'node:test';
 import type pg from 'pg';
-import { Leases } from '../src/jobs/leases.ts';
+import { Leases } from '../src/db/leases.ts';
 import { freshMetaDb, pgEnabled } from './meta-helper.ts';
 
 let pool: pg.Pool;

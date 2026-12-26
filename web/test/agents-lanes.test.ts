@@ -81,7 +81,9 @@ test('light rows become steps with their tool calls, and compactions, in order',
     [[2, 1, ['Read', 'Bash']], [5, 2, ['Read']], [7, 3, ['Agent']], [10, 4, []]]);
   const first = stepAt(list, 0);
   const second = stepAt(list, 1);
-  assert.deepEqual([stepFailed(first), stepRepeats(first), stepTotalUs(first)], [true, false, 6_000_000]);
+  assert.deepEqual([stepFailed(first), stepRepeats(first), stepTotalUs(first)], [true, false, 5_000_000]);
+  assert.equal(stepTotalUs({ ...first, durationUs: null }), null);
+  assert.equal(stepTotalUs({ ...first, tools: [{ ...first.tools[0]!, durationUs: null }] }), null);
   assert.deepEqual([stepFailed(second), stepRepeats(second), second.tools[0]!.repeatVisible], [false, true, true]);
   assert.deepEqual(itemsOf(M2 as never).map((i) => i.type), ['cut', 'step']);
   assert.deepEqual(childrenOf(tree, stepAt(list, 2)).map((b) => b.sid), ['a']);

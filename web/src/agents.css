@@ -253,6 +253,14 @@
 .ag-bub > p.ag-call { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 11.5px; color: var(--text-2); white-space: normal; }
 .ag-bub > p + p.ag-call { margin-top: 8px; }
 .ag-call code { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: var(--text); font: 12px var(--mono); overflow-wrap: anywhere; }
+.ag-arguments { font-size: 12px; margin-block: 5px; color: var(--text-2); }
+.ag-arguments summary { cursor: pointer; width: fit-content; }
+.ag-arguments pre, .ag-edit pre { max-height: 200px; overflow: auto; color: var(--text); }
+.ag-edit { margin: 8px 0; border-radius: 5px; overflow: hidden; }
+.ag-edit > div { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; padding: 6px 9px; font: 12px/1.5 var(--mono); }
+.ag-edit > div:first-child { color: var(--ag-bad); background: var(--ag-bad-soft); }
+.ag-edit > div:last-child { color: var(--ov-green); background: color-mix(in srgb, var(--ok) 12%, var(--panel)); }
+.ag-edit pre { margin: 0; }
 .ag-bub > p.ag-think { font-size: 12.5px; font-style: italic; color: var(--text-2); }
 .ag-bub > p.ag-sig { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; font-size: 12px; line-height: 1.5; white-space: normal; }
 .ag-sig code { font: 500 12px var(--mono); overflow-wrap: anywhere; }

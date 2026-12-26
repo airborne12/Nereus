@@ -3,11 +3,12 @@
 
 import { sqlString } from '../search/compile.ts';
 import type { ColumnKind, Page, PageColumn } from './query.ts';
+import { APPROVED, OUTCOME, reviewJoin, TASK_KEY } from './reviews.ts';
 
 const col = (name: string, expr: string, kind: ColumnKind, extra: Partial<PageColumn> = {}): PageColumn => ({ name, expr, kind, ...extra });
 
 /** Tokens of the request a model call sent: its context size. */
-export const CTX_TOKENS = 'coalesce(e.input_tokens, 0) + coalesce(e.cache_read_tokens, 0) + coalesce(e.cache_write_tokens, 0)';
+export const CTX_TOKENS = 'e.input_tokens + coalesce(e.cache_read_tokens, 0) + coalesce(e.cache_write_tokens, 0)';
 
 /** A row is a main session with its tree; its counts cover the tree. */
 export function sessionsPage(db: string): Page {
@@ -17,6 +18,7 @@ export function sessionsPage(db: string): Page {
       `FROM ${db}.agent_sessions s`,
       // The rules a tree broke, by name; a tree has few risks, so the table is small.
       `LEFT JOIN (SELECT root_id, array_join(array_sort(collect_set(rule_name)), '\\n') AS rules FROM ${db}.agent_risks GROUP BY root_id) k ON k.root_id = s.session_id`,
+      reviewJoin(db),
     ],
     fixed: ["s.kind = 'main'"],
     time: 's.last_event_at',
@@ -42,6 +44,8 @@ export function sessionsPage(db: string): Page {
       col('compactions', 's.compactions', 'number'),
       col('peak_ctx_tokens', 's.peak_ctx_tokens', 'number'),
       col('model', 's.model', 'text'),
+      col('prompt_hash', 's.prompt_hash', 'text'),
+      col('cache_pct', 'round(100 * s.cache_read_tokens / nullif(s.input_tokens + coalesce(s.cache_read_tokens, 0) + coalesce(s.cache_write_tokens, 0), 0), 1)', 'number'),
       col('user_id', 's.user_id', 'text'),
       col('runtime', 's.runtime', 'text'),
       col('runtime_version', 's.runtime_version', 'text'),
@@ -49,6 +53,9 @@ export function sessionsPage(db: string): Page {
       col('output_tokens', 's.output_tokens', 'number'),
       col('cache_read_tokens', 's.cache_read_tokens', 'number'),
       col('cache_write_tokens', 's.cache_write_tokens', 'number'),
+      col('outcome', OUTCOME, 'text'),
+      col('task_key', TASK_KEY, 'text'),
+      col('training', APPROVED, 'number'),
     ],
   };
 }
@@ -67,7 +74,8 @@ export function stepsPage(db: string): Page {
       `LEFT JOIN ${db}.agent_messages m ON m.session_id = e.session_id AND m.msg_seq = e.msg_seq`,
       'LEFT JOIN (',
       "  SELECT session_id, parent_seq, group_concat(concat_ws(' ', name, resource), ', ' ORDER BY seq) AS calls,",
-      "         sum(if(status = 'error', 1, 0)) AS failed, sum(duration_us) AS tool_us,",
+      "         sum(if(status = 'error', 1, 0)) AS failed, max(duration_us) AS tool_us,",
+      "         sum(if(status IN ('ok', 'error'), 0, 1)) AS pending,",
       '         sum(if(repeat_of IS NOT NULL, 1, 0)) AS repeats, sum(if(repeat_visible, 1, 0)) AS repeats_seen',
       `  FROM ${db}.agent_events`,
       `  WHERE kind = 'tool_call' AND ${range('ts')}`,
@@ -102,7 +110,7 @@ export function stepsPage(db: string): Page {
       col('turn', 'e.turn', 'number'),
       col('step', 'e.step', 'number'),
       col('calls', 't.calls', 'text', { long: true }),
-      col('status', "if(t.failed > 0, 'failed', 'ok')", 'text'),
+      col('status', "CASE WHEN t.parent_seq IS NULL THEN 'none' WHEN t.failed > 0 THEN 'failed' WHEN t.pending > 0 THEN 'pending' ELSE 'ok' END", 'text'),
       col('output', 'm.text', 'text', { indexed: true, long: true }),
       // The block a model call produced first: its text, or a tool call when it wrote none.
       col('output_kind', 'm.kind', 'text'),

@@ -206,7 +206,7 @@ export interface AlertCheck {
 
 export const content = {
   searches: () => get<{ items: SavedSearch[] }>('/api/saved-searches', {}),
-  search: (id: number) => get<SavedSearch>(`/api/saved-searches/${id}`, {}),
+  search: (id: number, signal?: AbortSignal) => get<SavedSearch>(`/api/saved-searches/${id}`, {}, signal),
   createSearch: (s: Partial<SavedSearch>) => send<SavedSearch>('POST', '/api/saved-searches', s),
   updateSearch: (id: number, s: Partial<SavedSearch>) => putJson<SavedSearch>(`/api/saved-searches/${id}`, s),
   deleteSearch: (id: number) => send<{ ok: true }>('DELETE', `/api/saved-searches/${id}`),

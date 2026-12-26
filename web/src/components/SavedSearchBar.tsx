@@ -118,11 +118,13 @@ export function SavedSearchBar({ search, dirty, fields, onUpdated, onSavedAs, on
   onSavedAs: () => void; onDeleted: () => void; go: (url: string) => void;
 }) {
   const [name, setName] = useState(search.name);
-  const [tags, setTags] = useState(search.tags.join(', '));
+  const savedTags = search.tags.join(', ');
+  const [tags, setTags] = useState(savedTags);
   const [alerts, setAlerts] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { setName(search.name); setTags(search.tags.join(', ')); }, [search]);
+  useEffect(() => setName(search.name), [search.id, search.name]);
+  useEffect(() => setTags(savedTags), [search.id, savedTags]);
   const update = async (patch: Partial<api.SavedSearch>) => {
     try {
       onUpdated(await api.content.updateSearch(search.id, { ...search, ...patch }));
@@ -139,7 +141,7 @@ export function SavedSearchBar({ search, dirty, fields, onUpdated, onSavedAs, on
       <button type="button" className={`star${search.favorite ? ' on' : ''}`} aria-label={search.favorite ? 'Unstar saved search' : 'Star saved search'}
         onClick={() => api.content.favoriteSearch(search.id, !search.favorite).then(() => onUpdated({ ...search, favorite: !search.favorite }))}>★</button>
       <input className="tags-input" aria-label="Tags" value={tags} placeholder="tags" onChange={(e) => setTags(e.target.value)}
-        onBlur={() => tags !== search.tags.join(', ') && update({ tags: tags.split(',').map((t) => t.trim()).filter(Boolean) })} />
+        onBlur={() => tags !== savedTags && update({ tags: tags.split(',').map((t) => t.trim()).filter(Boolean) })} />
       <span className="grow" />
       <span className="muted small">Created by {search.createdBy ?? 'someone'}. Updated {timeAgo(search.updatedAt)}.</span>
       <button type="button" className={`btn small${dirty ? ' primary' : ''}`} disabled={!dirty} onClick={() => update(fields)}>Update</button>

@@ -10,6 +10,7 @@
 import type { ServerResponse } from 'node:http';
 import type { Doris } from '../../db/doris.ts';
 import { riskJudgeOf } from '../../semantics/judges/risk-judges.ts';
+import { wroteSql } from '../../semantics/memories/pages.ts';
 import { CompileError } from '../../semantics/search/compile.ts';
 import { RISKS_LIMIT, treeRisksSql } from '../../semantics/sequences/risks.ts';
 import { ruleCatalogue } from '../../semantics/sequences/rules.ts';
@@ -28,7 +29,7 @@ async function tree(doris: Doris, db: string, send: Send, res: ServerResponse, i
   const ids = sessions!.map((s) => String(s.session_id));
   const main = sessions!.find((s) => s.kind === 'main') ?? sessions![0]!;
   const openAll = Number(main.steps ?? 0) <= OPEN_ALL_STEPS;
-  const statements = [turnsSql(db, ids), marksSql(db, ids), treeRisksSql(db, id), ...(openAll ? [treeStepsSql(db, ids)] : [])];
+  const statements = [turnsSql(db, ids), marksSql(db, ids), treeRisksSql(db, id), wroteSql(db, ids), ...(openAll ? [treeStepsSql(db, ids)] : [])];
   const { results, elapsedMs: more } = await run(doris, statements);
   const marks = results[1]!;
   const risks = results[2]!;
@@ -36,7 +37,7 @@ async function tree(doris: Doris, db: string, send: Send, res: ServerResponse, i
     sessions: parsed(sessions!), turns: results[0], marks: marks.slice(0, MARKS_LIMIT), marksCut: marks.length > MARKS_LIMIT,
     // The rules are sent with the risks they found, so the page can draw the rule beside the risk.
     risks: parsed(risks.slice(0, RISKS_LIMIT)), risksCut: risks.length > RISKS_LIMIT, rules: risks.length ? rulesWithCriteria() : [],
-    steps: openAll ? results[3] : null, openAll,
+    memories: results[3], steps: openAll ? results[4] : null, openAll,
     sql: [head, ...statements], elapsedMs: elapsedMs + more,
   });
 }

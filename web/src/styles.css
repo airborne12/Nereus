@@ -67,6 +67,7 @@ button, input, select { font: inherit; color: inherit; }
 .shell { display: flex; height: 100%; }
 .nav { width: 220px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--border); }
 .nav-collapsed .nav { width: 50px; }
+.nav-scroll { overflow-y: auto; min-height: 0; scrollbar-width: thin; }
 .nav-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px; }
 .logo { display: flex; align-items: center; gap: 8px; border: 0; background: none; cursor: pointer; padding: 2px 4px; font-weight: 700; font-size: 14px; }
 .logo-mark { color: var(--accent); font-size: 16px; }
