@@ -113,7 +113,10 @@ test('every pattern finds the matches a loop over the events finds', { skip: !en
 
 test('a time range cuts the sessions before matching', { skip: !enabled }, async () => {
   let found = 0;
-  await each(PATTERNS.filter((_, i) => i % 5 === 0), async (p) => { found += await compare(p, PART); });
+  await each(PATTERNS.filter((_, i) => i % 5 === 0), async (p) => {
+    const n = await compare(p, PART);
+    found += n;
+  });
   assert.ok(found > 20, `${found} matches inside the stretch`);
 });
 
