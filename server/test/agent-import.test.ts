@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadShipperModule } from '../src/cli/ship-agents.ts';
 import { prepareTrajectory } from '../src/semantics/ingest/prepare.ts';
+import { SHIPPER_MJS } from '../src/semantics/ingest/shipper-script.ts';
 import { redactTranscript } from '../src/semantics/trajectory/scrub.mjs';
 
 const messages = [
@@ -64,6 +66,21 @@ test('masking is idempotent on structured arguments, secrets inside escaped JSON
   const secret = [{ role: 'user', content: 'password=private-test-secret' }];
   assert.doesNotMatch(JSON.stringify(prepareTrajectory({ messages: secret })), /private-test-secret/);
   assert.match(JSON.stringify(prepareTrajectory({ messages: secret, redact: false })), /private-test-secret/);
+});
+
+test('downloaded CLI runs through a symlinked directory, including macOS temporary paths', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'nereus-ship-link-'));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const real = join(dir, 'download');
+  const alias = join(dir, 'linked directory');
+  mkdirSync(real);
+  symlinkSync(real, alias, 'junction');
+  writeFileSync(join(real, 'nereus-ship.mjs'), SHIPPER_MJS);
+  const script = join(alias, 'nereus-ship.mjs');
+  const run = (...args: string[]) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', cwd: dir });
+  assert.match(run('--help'), /--sample/);
+  writeFileSync(join(dir, 'test.json'), JSON.stringify({ messages: [{ role: 'user', content: 'hello' }] }));
+  assert.match(run('--dry-run', 'test.json'), /1 candidate/);
 });
 
 test('shipper defaults to a single explicit source, offline preview and no memories unless enabled', async (t) => {

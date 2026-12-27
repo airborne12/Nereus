@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Downloadable, dependency-free Node 20+ client. Guidance and the npm command use this file.
 import { createHash, randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { homedir, hostname, userInfo } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -438,6 +439,18 @@ export async function main(argv = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && (process.argv[1] === '-' || import.meta.url === pathToFileURL(resolve(process.argv[1])).href)) {
+// Node 20 lacks import.meta.main. Its ESM loader normally resolves symlinks in the
+// entry point, while argv retains the spelling passed by the user (e.g. /var on macOS).
+function isEntryPoint() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  const path = process.argv[1];
+  if (!path) return false;
+  if (path === '-') return /\/\[eval\d*\]$/.test(import.meta.url);
+  if (import.meta.url === pathToFileURL(path).href) return true;
+  try { return import.meta.url === pathToFileURL(realpathSync(path)).href; }
+  catch { return false; } // import from an eval context with non-file arguments
+}
+
+if (isEntryPoint()) {
   main().catch((e) => { console.error(e.message); process.exitCode = 1; });
 }
