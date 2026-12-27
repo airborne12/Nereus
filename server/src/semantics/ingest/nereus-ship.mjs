@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Downloadable, dependency-free Node 20+ client. Guidance and the npm command use this file.
 import { createHash, randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { createReadStream, realpathSync } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { homedir, hostname, userInfo } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -9,6 +9,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { inspectTranscript } from './inspect.mjs';
+import { inspectJsonl, projectJsonl } from './compact.mjs';
 import { orderSample } from './sample.mjs';
 import { redactSecrets, redactTranscript, redactValue } from '../trajectory/scrub.mjs';
 
@@ -19,7 +20,7 @@ const HELP = `Usage: node nereus-ship.mjs [options] [file-or-dir...]
   --source <name>   Select claude, codex or gemini
   --auto            Discover all three clients, excluding memories
   --hook            Read one Stop-hook transcript_path from stdin
-  --dry-run         Inspect selected files locally without sending anything
+  --dry-run         Check files and estimate upload size offline, including large JSONL
   --since <window>  Only recently modified trees (30m, 24h, 7d)
   --limit <N>       Attempt up to N changed sessions per pass, newest first
   --watch [sec]     Repeat sync (five seconds by default). Stop with Ctrl+C
@@ -107,10 +108,14 @@ export function parseArgs(argv, env = process.env) {
   return opts;
 }
 
-const sha = (s) => createHash('sha256').update(s).digest('hex');
+const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+export const inspectJsonlFile = (file) => inspectJsonl(createReadStream(file));
+export const projectJsonlFile = (file, info, scrub, limit) => projectJsonl(createReadStream(file), info, scrub, limit, sha256);
+
 const info = (p) => lstat(p).catch((e) => { if (e.code !== 'ENOENT') throw e; return null; });
 const enabled = (opts, source) => opts.auto || opts.source === source;
 const MAX_BYTES = 64 * 1024 * 1024;
+const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
 const childrenOf = (file) => join(dirname(file), basename(file, extname(file)), 'subagents');
 const isChild = (name) => /^agent-[\w-]+\.jsonl$/i.test(name);
 const textOf = async (file) => new TextDecoder('utf-8', { fatal: true }).decode(await readFile(file));
@@ -151,15 +156,15 @@ async function snapshot(file, opts) {
     mtimeMs = Math.max(mtimeMs, stat.mtimeMs);
     stamps.push([basename(path), stat.size, stat.mtimeMs, stat.ctimeMs, stat.ino]);
   }
-  const cursor = sha(JSON.stringify(['v3', opts.redact, opts.runRules, opts.environment, stamps]));
-  return { files, mtimeMs, bytes, cursor };
+  const compact = bytes > MAX_BYTES / 2 && /\.jsonl$/i.test(file);
+  const cursor = sha256(JSON.stringify([compact ? 'v4' : 'v3', opts.redact, opts.runRules, opts.environment, stamps]));
+  return { files, mtimeMs, bytes, cursor, compact };
 }
 
-function identifier(raw, file) {
-  let { id } = inspectTranscript(raw);
+function identifier(file, { id }, raw = '') {
   const stem = basename(file, extname(file)).replace(/^rollout-\d{4}-\d{2}-\d{2}T[\d-]+-/, '')
     .replace(/[^A-Za-z0-9_.:-]/g, '-').replace(/^-+|-+$/g, '');
-  id ||= stem && stem.length <= 128 ? stem : 'session-' + sha(raw.trim()).slice(0, 16);
+  id ||= stem && stem.length <= 128 ? stem : 'session-' + sha256(raw.trim()).slice(0, 16);
   if (typeof id !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(id) || /^\.+$/.test(id) || redactSecrets(id).count) {
     throw new Error('Invalid or sensitive session ID.');
   }
@@ -191,11 +196,17 @@ export async function discoverAll(opts, home = homedir(), onError = (e) => { thr
     try {
       const meta = await snapshot(file, opts);
       if (meta.mtimeMs < since) continue;
-      if (meta.bytes > MAX_BYTES) throw new Error('Tree exceeds the 64 MiB limit.');
-      const cached = opts.cache?.get(file);
-      const sessionId = cached?.cursor === meta.cursor ? cached.sessionId : identifier(await textOf(file), file);
-      opts.cache?.set(file, { cursor: meta.cursor, sessionId });
-      out.push({ file, hint, sessionId, ...meta });
+      if (meta.bytes > MAX_SOURCE_BYTES) throw new Error('Source tree exceeds the 512 MiB local scan limit.');
+      if (!meta.compact && meta.bytes > MAX_BYTES) throw new Error('Tree exceeds the 64 MiB limit.');
+      let entry = opts.cache?.get(file);
+      if (entry?.cursor !== meta.cursor) {
+        const raw = meta.compact ? '' : await textOf(file);
+        const info = meta.compact ? await inspectJsonlFile(file) : inspectTranscript(raw);
+        if (meta.compact && !info.id) throw new Error('Large JSONL sessions need a stable session ID.');
+        entry = { cursor: meta.cursor, sessionId: identifier(file, info, raw), inspected: meta.compact ? info : null };
+        opts.cache?.set(file, entry);
+      }
+      out.push({ file, hint: entry.inspected?.format ?? hint, ...entry, ...meta });
     } catch (e) { onError(e, file); }
   }
   for (const file of opts.cache?.keys() ?? []) if (!items.has(file)) opts.cache.delete(file);
@@ -239,7 +250,15 @@ export async function discoverMemories(opts, home = homedir()) {
 
 async function buildPayload(target, opts) {
   let clientRedactions = 0;
+  let remaining = MAX_BYTES;
   const read = async (file) => {
+    if (target.inspected) {
+      const header = file === target.file ? target.inspected : await inspectJsonlFile(file);
+      const r = await projectJsonlFile(file, header, opts.redact ? redactValue : null, remaining);
+      clientRedactions += r.count;
+      remaining -= r.bytes;
+      return r.text;
+    }
     const raw = await textOf(file);
     if (!opts.redact) return raw;
     const r = redactTranscript(raw);
@@ -247,6 +266,7 @@ async function buildPayload(target, opts) {
     return r.text;
   };
   const raw = await read(target.file);
+  if (target.inspected && identifier(target.file, inspectTranscript(raw), raw) !== target.sessionId) throw new Error('Session identity changed. Retry shortly.');
   const subagents = [];
   for (const file of target.files.slice(1)) {
     if (!/\.jsonl$/i.test(file)) continue;
@@ -275,12 +295,17 @@ async function buildPayload(target, opts) {
   return { sessionId: target.sessionId, format: target.hint, cursor: target.cursor, raw, subagents, clientRedactions };
 }
 
-const request = async (opts, path, payload = {}) => {
+function encodeRequest(opts, payload) {
   const json = Buffer.from(JSON.stringify({ ...payload, setupId: opts.setupId, environment: opts.environment,
     channel: 'cli', redact: opts.redact, runRules: opts.runRules }));
-  if (json.length > MAX_BYTES) throw new Error('Encoded JSON exceeds 64 MiB. Split the capture.');
+  if (json.length > MAX_BYTES) throw new Error('Encoded session exceeds 64 MiB. No session was uploaded.');
   const body = opts.gzip ? gzipSync(json) : json;
   if (body.length > MAX_BYTES / 2) throw new Error('Request exceeds 32 MiB. Enable gzip or split the capture.');
+  return body;
+}
+
+const request = async (opts, path, payload = {}) => {
+  const body = encodeRequest(opts, payload);
   for (let attempt = 0; ; attempt++) {
     let response, data;
     try {
@@ -352,7 +377,8 @@ export async function shipPass(opts, home = homedir(), log = console.log) {
         attempted++;
         const payload = await buildPayload(t, opts);
         if (opts.dryRun) {
-          log(`  ${redactText(t.file)} · ${t.sessionId} · ${(t.bytes / 1024).toFixed(1)} KiB · ${payload.subagents.length} children · ${payload.clientRedactions} masked`);
+          const wire = encodeRequest(opts, payload).length;
+          log(`  ${redactText(t.file)} · ${t.sessionId} · ${(t.bytes / 1024).toFixed(1)} KiB · ${payload.subagents.length} children · ${payload.clientRedactions} masked · ${(wire / 1024).toFixed(1)} KiB to send${t.inspected ? ' (compact JSONL)' : ''}`);
           continue;
         }
         const expectedRevision = check.revisions?.[t.sessionId];
@@ -373,7 +399,7 @@ export async function shipPass(opts, home = homedir(), log = console.log) {
       for (const store of stores) {
         if (opts.dryRun) { log(`  [memories] ${store.scope} · ${store.files.length} files`); continue; }
         const name = store.agent + '/' + store.scope;
-        const digest = sha(JSON.stringify(store));
+        const digest = sha256(JSON.stringify(store));
         if (!opts.force && opts.memoryCache?.get(name) === digest) continue;
         try {
           const result = await request(opts, '/memories', { stores: [store] });

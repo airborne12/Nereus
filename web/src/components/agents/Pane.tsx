@@ -21,6 +21,12 @@ export function TurnPane({ turn, answer, inner, open, onTwist }: { turn: Turn | 
   return (
     <>
       {turn && <p className="ag-pmeta">{turn.startedAt === null ? '' : `${stamp(turn.startedAt)} · `}{duration(turn.activeUs)} active</p>}
+      {turn?.commands && turn.commands.failed > 0 && (
+        <p className="ag-pmeta" role="note">
+          <b className="warn"><span aria-hidden="true">● </span>{turn.commands.total === 1 ? '1 command' : `${turn.commands.failed} of ${plural(turn.commands.total, 'command')}`} failed</b>
+          {' '}during this turn. Tool results are counted separately.
+        </p>
+      )}
       <Section title="Input" note={inner ? 'what the sub-agent was asked' : 'what the user asked'}>
         {asked.length ? <Thread blocks={asked} /> : <div className="ag-notice">This turn has no user input.</div>}
       </Section>

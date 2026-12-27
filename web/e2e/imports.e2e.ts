@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -323,4 +323,56 @@ test('a member can preview the sample on a phone without write or key management
     await phone.getByText(/Ask a team admin/).waitFor();
     await shot('mobile-cli', phone);
   } finally { await phone.context().close(); }
+});
+
+test('a large local file can be canceled, checked and saved compressed, then opens at the first user request', async () => {
+  const path = join(tmp, 'large.jsonl');
+  const row = (type: string, payload: object) => JSON.stringify({ timestamp: '2026-12-27T01:00:00Z', type, payload }) + '\n';
+  writeFileSync(path, row('session_meta', { id: 'large-browser' }));
+  const extra = row('world_state', { data: 'x'.repeat(1024 * 1024) });
+  for (let i = 0; i < 33; i++) appendFileSync(path, extra);
+  appendFileSync(path, [
+    row('response_item', { type: 'message', role: 'assistant', content: 'A previous step' }),
+    row('response_item', { type: 'message', role: 'user', content: 'Look up the shipment' }),
+    row('response_item', { type: 'custom_tool_call', call_id: 'one', name: 'exec', input: 'order(1042)' }),
+    row('event_msg', { type: 'item_completed', item: { type: 'CommandExecution', exit_code: 1 } }),
+    row('response_item', { type: 'custom_tool_call_output', call_id: 'one',
+      output: [{ type: 'input_text', text: 'Delivery notes ' + 'x'.repeat(1024 * 1024) }] }),
+    row('response_item', { type: 'message', role: 'assistant', content: 'Delivery today.' }),
+  ].join(''));
+  await page.goto(demo.url + '/agents/imports');
+  const panel = page.getByRole('region', { name: 'File import' });
+  const field = panel.getByLabel('Transcript files');
+  const requests: string[] = [];
+  const track = (r: Request) => {
+    if (r.url().includes('/api/ingest/agents')) requests.push(r.headers()['content-encoding'] ?? 'plain');
+  };
+  page.on('request', track);
+  try {
+    await field.setInputFiles(path);
+    await button('Cancel reading').click();
+    await button('Try a sample session').waitFor();
+    await field.setInputFiles(path);
+    await panel.getByText(/prepared locally/).waitFor();
+    assert.equal(requests.length, 0);
+    await shot('large-local');
+    await button('Check files').click();
+    await panel.getByText(/1 failed command/).waitFor();
+    await button('Import 1 session').click();
+    await panel.getByText('Imported', { exact: true }).waitFor();
+    assert.deepEqual(requests, ['gzip', 'gzip']);
+    await shot('large-saved');
+    await button('Open session').click();
+    await page.getByRole('region', { name: 'Input' }).getByText('Look up the shipment', { exact: true }).waitFor();
+    const zero = page.locator('.ag-trow[data-key="t:large-browser:0"]');
+    assert.equal(await zero.getAttribute('aria-selected'), 'false');
+    await zero.click();
+    await page.getByRole('heading', { name: 'Turn 0' }).waitFor();
+    await button('1 failed command').click();
+    await page.getByRole('heading', { name: 'Turn 1' }).waitFor();
+    await page.getByRole('note').filter({ hasText: '1 command failed during this turn' }).waitFor();
+    assert.equal(await button(/failed call/).count(), 0);
+    assert.equal(await page.locator('.ag-spage').evaluate((e) => e.scrollWidth <= e.clientWidth), true);
+    if (shots) await page.screenshot({ path: `${shots}/imports-command-turn.png` });
+  } finally { page.off('request', track); }
 });

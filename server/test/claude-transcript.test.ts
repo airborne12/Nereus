@@ -35,6 +35,27 @@ test('an assistant message spread over rows is one call with its request-log con
   assert.deepEqual(second.context && [second.context.base, second.context.keep, second.context.tail], ['r1', 2, [['m1'], ['u2', 'u3']]]);
 });
 
+test('empty logged messages keep their position without inventing blocks or poisoning every later context', () => {
+  const at = '2026-12-27T01:20:00Z';
+  const rows = [
+    { type: 'custom-title', customTitle: 'Reproduce the regression' },
+    { type: 'ai-title', aiTitle: 'Auto title' },
+    { type: 'api-request-blob', hash: 'empty', message: { role: 'assistant', content: [] } },
+    { type: 'api-request', id: 'r1', keep: 0, tail: ['empty'] },
+    { type: 'assistant', requestRef: 'r1', message: { id: 'a1', content: [{ type: 'text', text: 'continue' }] } },
+    { type: 'api-request', id: 'r2', base: 'r1', keep: 1, tail: [] },
+    { type: 'assistant', requestRef: 'r2', message: { id: 'a2', content: [{ type: 'text', text: 'done' }] } },
+    { type: 'api-request', id: 'r3', base: 'r2', keep: 1, tail: ['missing'] },
+    { type: 'assistant', requestRef: 'r3', message: { id: 'a3', content: [{ type: 'text', text: 'unknown context' }] } },
+  ];
+  const cap = readTranscript(rows.map((r) => JSON.stringify({ ...r, timestamp: at })));
+  assert.equal(cap.title, 'Reproduce the regression');
+  assert.equal(cap.unresolved, 1);
+  const n = normalise(session(MAIN_ID), cap.records);
+  assert.equal(n.messages.length, 3);
+  assert.deepEqual(n.events.map((e) => e.ctx_exact), [true, true, false]);
+});
+
 test('the fixture normalised: turns, steps, contexts, repeats and the compaction', () => {
   const n = normalise(session(MAIN_ID), readTranscript(mainLines()).records);
   assert.equal(n.events.length, 13);

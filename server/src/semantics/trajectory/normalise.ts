@@ -5,7 +5,7 @@
 import { argsHash, blockHash, canonicalJson } from './hash.ts';
 import {
   type Block, type CallRecord, type CaptureRecord, type CompactionRecord, type ContextDelta, type ContextRow, type CtxChange, dorisTime, type ErrorRecord,
-  type EventKind, type EventRow, type MessageRow, type Normalised, type PromptRecord, type PromptRow, type SessionRecord,
+  type EventKind, type EventRow, type InputRecord, type MessageRow, type Normalised, type PromptRecord, type PromptRow, type SessionRecord,
 } from './model.ts';
 import { resourceOf } from './resource.ts';
 
@@ -226,7 +226,7 @@ export function normalise(session: SessionRecord, records: readonly CaptureRecor
     addToolCalls(c, seq, msgs, ctx.seen);
   }
 
-  function onInput(b: Block, opensTurn: boolean): void {
+  function onInput({ block: b, opensTurn, commands }: InputRecord): void {
     const at = Date.parse(b.ts);
     if (b.kind === 'tool_result' && b.toolCallId) {
       const callSeq = toolCalls.get(b.toolCallId);
@@ -249,7 +249,10 @@ export function normalise(session: SessionRecord, records: readonly CaptureRecor
     n.turn += 1;
     const seq = ++n.seq;
     const m = addBlock(b, seq);
-    events.set(seq, { ...blankEvent(sid, seq, b.ts, n.turn, n.step, 'user_input', gapUs(at)), msg_seq: m });
+    if (commands && (!Number.isSafeInteger(commands.total) || !Number.isSafeInteger(commands.failed)
+      || commands.failed < 0 || commands.failed > commands.total)) throw new Error('Invalid command counts');
+    events.set(seq, { ...blankEvent(sid, seq, b.ts, n.turn, n.step, 'user_input', gapUs(at)), msg_seq: m,
+      attrs: commands ? { command_count: commands.total, failed_commands: commands.failed } : null });
     turnInput = seq;
     ended(at);
   }
@@ -281,7 +284,7 @@ export function normalise(session: SessionRecord, records: readonly CaptureRecor
   }
 
   for (const r of records) {
-    if (r.type === 'input') onInput(r.block, r.opensTurn);
+    if (r.type === 'input') onInput(r);
     else if (r.type === 'call') onCall(r);
     else if (r.type === 'compaction') onCompaction(r);
     else if (r.type === 'error') onError(r);

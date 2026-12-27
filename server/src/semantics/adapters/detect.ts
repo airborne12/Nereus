@@ -17,7 +17,7 @@ export interface ParsedTranscript extends TranscriptResult {
 }
 
 const CODEX_ROW_TYPES = new Set([
-  'session_meta', 'turn_context', 'response_item', 'event_msg', 'token_usage_record', 'world_state',
+  'session_meta', 'turn_context', 'response_item', 'event_msg', 'token_usage_record', 'world_state', 'compacted',
 ]);
 
 export function detectFormat(rawText: string, hint?: string | null): DetectedFormat {

@@ -17,6 +17,8 @@ export interface TranscriptResult {
   /** Request-log tail hashes that match no message of the file. */
   unresolved: number;
   hasRequestLog: boolean;
+  /** Format-specific notices suitable for an import preview. No transcript content. */
+  warnings?: string[];
 }
 
 /** Bookkeeping rows with no trajectory content. */
@@ -227,6 +229,7 @@ export function readTranscript(lines: readonly string[], fallback = new Date(0).
   const count = (k: string) => { skipped[k] = (skipped[k] ?? 0) + 1; };
   let unresolved = 0;
   let title: string | null = null;
+  let customTitle: string | null = null;
   let runtimeVersion: string | null = null;
   let startedAt: string | null = null;
 
@@ -240,6 +243,9 @@ export function readTranscript(lines: readonly string[], fallback = new Date(0).
     if (matches && matches.length >= count) return matches[matches.length - count]!;
     const blob = ix.blobs.get(hash);
     if (!blob) { unresolved += 1; return null; }
+    // An explicit empty API message occupies one position in the keep prefix
+    // but adds no blocks. A key without a block would look like missing data.
+    if (Array.isArray(blob.content) && blob.content.length === 0) return [];
     // The same injected text can occur in multiple positions of one request. Keep each
     // occurrence and reuse its blocks when later requests retain the same message slot.
     const key = `blob:${hash}:${position}`;
@@ -286,6 +292,7 @@ export function readTranscript(lines: readonly string[], fallback = new Date(0).
     if (str(r.version)) runtimeVersion = r.version as string;
     const when = ts ?? startedAt ?? fallback;
     if (r.type === 'ai-title') title = str(r.aiTitle) ?? title;
+    else if (r.type === 'custom-title') customTitle = str(r.customTitle)?.trim() || null;
     else if (r.type === 'user') { records.push(...userRecords(r, when)); publish(String(r.uuid)); }
     else if (r.type === 'attachment') { if (!hasRequestLog) records.push(...attachmentRecords(r, when)); }
     else if (r.type === 'assistant' && isSynthetic(r)) records.push(syntheticError(r, when));
@@ -301,5 +308,5 @@ export function readTranscript(lines: readonly string[], fallback = new Date(0).
       records.push({ type: 'prompt', hash: r.shapeHash as string, system: contentText(shape?.system), tools: list(shape?.tools), ts: when });
     } else if (r.type !== 'api-request' && r.type !== 'api-request-blob' && !IGNORED.has(String(r.type))) count(String(r.type));
   }
-  return { records, title, runtimeVersion, startedAt, skipped, malformed, unresolved, hasRequestLog };
+  return { records, title: customTitle ?? title, runtimeVersion, startedAt, skipped, malformed, unresolved, hasRequestLog };
 }

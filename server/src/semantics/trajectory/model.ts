@@ -49,7 +49,11 @@ export interface SessionRecord {
 }
 
 /** A block that does not come from the model: user text, a tool result, an attachment or a summary. */
-export interface InputRecord { type: 'input'; block: Block; opensTurn: boolean }
+export interface InputRecord {
+  type: 'input'; block: Block; opensTurn: boolean;
+  /** Command completions observed between user inputs, independent of outer tool results. */
+  commands?: { total: number; failed: number };
+}
 /** One model call: the blocks of its answer, timing, usage and the logged context. */
 export interface CallRecord {
   type: 'call';

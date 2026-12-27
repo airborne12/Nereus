@@ -33,7 +33,8 @@ type Detail = { key: string } & (
 interface Place { sid: string; turn: number; stepNo: number | null }
 
 const JUMPS: { kind: JumpKind; noun: string }[] = [
-  { kind: 'failed', noun: 'failed call' }, { kind: 'repeated', noun: 'repeated call' }, { kind: 'compaction', noun: 'compaction' }, { kind: 'subagent', noun: 'sub-agent' },
+  { kind: 'failed', noun: 'failed call' }, { kind: 'command', noun: 'failed command' }, { kind: 'repeated', noun: 'repeated call' },
+  { kind: 'compaction', noun: 'compaction' }, { kind: 'subagent', noun: 'sub-agent' },
 ];
 
 const toggled = (set: ReadonlySet<string>, key: string): Set<string> => {
@@ -132,10 +133,10 @@ export function SessionPage({ id, search, go, admin }: { id: string; search: str
   const marksId = risk ? `risk:${riskKey(risk)}` : marksParam;
   // A mark in a sub-agent's turn falls on the row that stands for the sub-agent.
   const marked = useMemo(() => new Set(marks.map((m) => (tree ? rowKeyOf(tree, m.key) : m.key))), [marks, tree]);
-  const sel: Selection | null = useMemo(() => {
-    const first = tree?.main.turns[0];
-    return parseSel(param) ?? (tree && first ? { kind: 'turn', sid: first.sid, turn: first.no } : null);
-  }, [param, tree]);
+  // A resumed transcript can begin with model activity before any user input.
+  // Keep that prelude addressable, but open on the first actual request.
+  const opening = tree?.main.turns.find((t) => t.userInput.trim()) ?? tree?.main.turns[0];
+  const sel: Selection | null = parseSel(param) ?? (opening ? { kind: 'turn', sid: opening.sid, turn: opening.no } : null);
   const key = sel ? selKey(sel) : null;
 
   const select = useCallback((k: string) => go(sessionUrl(id, k, marksParam), { replace: true }), [go, id, marksParam]);
@@ -235,11 +236,12 @@ export function SessionPage({ id, search, go, admin }: { id: string; search: str
   if (!tree) return <div className="ag-spage"><header className="ag-shead"><div className="ag-stitle">{back}<h1>Session</h1></div></header><div className="empty">Loading…</div></div>;
 
   const m = { ...tree.main.row, ...saved };
-  const name = sessionName({ ...m, first_input: tree.main.turns[0]?.userInput });
+  const name = sessionName({ ...m, first_input: opening?.userInput || m.first_input });
   const evidence = evidenceKey(m);
   const started = timeOf(m.started_at);
   const ended = timeOf(m.last_event_at);
   const counts: Record<JumpKind, number> = {
+    command: [...tree.branches.values()].reduce((n, b) => b.turns.reduce((sum, t) => sum + (t.commands?.failed ?? 0), n), 0),
     failed: num(m.tool_errors), repeated: tree.marks.filter((x) => x.repeated).length, compaction: num(m.compactions), subagent: num(m.subagents),
   };
   const branch = sel ? tree.branches.get(sel.sid) : undefined;
@@ -311,7 +313,10 @@ export function SessionPage({ id, search, go, admin }: { id: string; search: str
               </button>
             )}
             {JUMPS.some((j) => counts[j.kind] > 0) && <>Jump to{JUMPS.filter((j) => counts[j.kind] > 0).map((j) => (
-              <button type="button" key={j.kind} onClick={() => jump(j.kind)}>{plural(counts[j.kind], j.noun)}</button>
+              <button type="button" key={j.kind} onClick={() => jump(j.kind)}
+                title={j.kind === 'command' ? 'Visit each turn with failed commands. Tool results are counted separately.' : undefined}>
+                {plural(counts[j.kind], j.noun)}
+              </button>
             ))}</>}
             {tree.marksCut && <span>Only the first 2,000 of these places are known to this page.</span>}
           </p>

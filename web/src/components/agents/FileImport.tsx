@@ -3,7 +3,7 @@ import { orderSample } from '../../../../server/src/semantics/ingest/sample.mjs'
 import * as api from '../../api/imports.ts';
 import { ApiError } from '../../api/http.ts';
 import { fileSize, plural, stamp } from '../../lib/agents/format.ts';
-import { bundleFiles, MAX_REQUEST, MAX_SELECTION, scrubSecretsInBrowser, type QueuedBundle } from '../../lib/agents/import.ts';
+import { bundleFiles, scrubSecretsInBrowser, type QueuedBundle } from '../../lib/agents/import.ts';
 import { newId } from '../../lib/browser.ts';
 import { Icon } from '../Icon.tsx';
 
@@ -59,6 +59,7 @@ export function FileImport({ admin, open, onActivity, sample }: Props) {
   const [rows, setRows] = useState<Item[]>(() => sample ? [example()] : []);
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState('');
+  const [reading, setReading] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const [mask, setMask] = useState(true);
@@ -75,18 +76,21 @@ export function FileImport({ admin, open, onActivity, sample }: Props) {
 
   const add = async (entries: File[]) => {
     if (!entries.length || busy) return;
+    const ac = new AbortController();
+    job.current = ac;
+    setReading(true);
     setBusy('Reading locally…');
     setError('');
     try {
-      if (rows.length + entries.length > 512 || [...rows, ...entries].reduce((s, r) => s + ('size' in r ? r.size : r.bytes), 0) > MAX_SELECTION) {
-        throw new Error('Choose up to 512 files or 128 MiB per batch. Use workstation sync for larger folders.');
-      }
-      const items = await bundleFiles(entries, mask);
+      const items = await bundleFiles(entries, mask, {
+        previous: rows, signal: ac.signal, progress: (n) => setBusy(`Preparing file locally · ${n}%`),
+      });
+      if (ac.signal.aborted) return;
       setRows((prev) => [...prev, ...items.map((x): Item => ({
         ...x, phase: x.problem ? 'invalid' : 'local', error: x.problem, selected: false,
       }))]);
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(''); }
+    } catch (e) { if (!ac.signal.aborted) setError((e as Error).message); }
+    finally { setBusy(''); setReading(false); }
   };
   const update = (key: string, patch: Partial<Item>) => {
     setRows((current) => current.map((row) => row.key === key ? { ...row, ...patch } : row));
@@ -111,10 +115,6 @@ export function FileImport({ admin, open, onActivity, sample }: Props) {
         format, redact: mask, clientRedactions: row.masked, runRules: rules,
         ...(replace ? { force: true, expectedRevision: replace } : rescan ? { expectedRevision: row.result!.revision } : {}),
       };
-      if (new Blob([JSON.stringify(payload)]).size > MAX_REQUEST) {
-        update(row.key, { phase: 'invalid', error: 'Encoded session exceeds 32 MiB. Use workstation sync with gzip.' });
-        continue;
-      }
       try {
         const result = checking ? await api.preview(payload, ac.signal) : await api.ingest(payload, row.result!, ac.signal);
         const phase: Phase = result.status === 'new' ? 'ready' : result.status === 'imported' ? 'saved' : result.status;
@@ -170,13 +170,13 @@ export function FileImport({ admin, open, onActivity, sample }: Props) {
           <div className="imp-symbol"><Icon name="upload" /></div>
           <div>
             <h2>{hasFiles ? 'Add more transcripts' : 'Drop your transcripts here'}</h2>
-            <p className="muted">JSON or JSONL · Up to 32 MiB per request</p>
+            <p className="muted">JSON or JSONL · Large logs are compressed locally</p>
           </div>
           <div className="imp-row">
             <button className={`btn${hasFiles ? '' : ' primary'}`} disabled={blocked} onClick={() => files.current?.click()}>Choose files</button>
             <button className="btn" disabled={blocked} onClick={() => folder.current?.click()}>Choose folder</button>
           </div>
-          {!hasFiles && <button className="imp-link" disabled={blocked} onClick={() => setRows([example()])}>Try a sample session</button>}
+          {!hasFiles && !reading && <button className="imp-link" disabled={blocked} onClick={() => setRows([example()])}>Try a sample session</button>}
         </div>
         {!hasFiles && <aside className="imp-guide">
           <h3>Where to find your files</h3>
@@ -189,15 +189,19 @@ export function FileImport({ admin, open, onActivity, sample }: Props) {
         </aside>}
       </div>
       {error && <p role="alert" className="imp-error">{error}</p>}
+      {reading && <div className="imp-between imp-queue-head">
+        <h3 role="status">{busy}</h3>
+        <button className="btn" onClick={() => job.current?.abort()}>Cancel reading</button>
+      </div>}
       {hasFiles && <>
-        <div className="imp-between imp-queue-head">
+        {!reading && <div className="imp-between imp-queue-head">
           <h3 aria-live="polite">{blocked ? busy : summary}</h3>
           <div className="imp-row">
             {blocked
               ? <button className="btn" disabled={stopping} onClick={() => { stop.current = true; setStopping(true); }}>Stop after current file</button>
               : <button className="imp-link" onClick={() => { setRows([]); setError(''); }}>{closed ? 'Start another import' : 'Clear list'}</button>}
           </div>
-        </div>
+        </div>}
         <ul className="imp-files" aria-label="Session previews">
           {rows.map((row) => {
             const { fileName, key, phase, result: r } = row;
@@ -210,7 +214,8 @@ export function FileImport({ admin, open, onActivity, sample }: Props) {
                 : <Icon name={complete(row) ? 'route' : 'book'} />}</div>
               <div className="imp-detail">
                 <strong>{fileName}</strong>
-                <span className="muted">{fileSize(row.bytes)}{r
+                <span className="muted">{fileSize(row.bytes)}{row.compact && row.preparedBytes != null &&
+                  ` source · ${fileSize(row.preparedBytes)} prepared locally`}{r
                   ? ` · ${r.runtime} · ${plural(r.messages, 'message')} · ${plural(r.events, 'event')} · ${plural(r.branches, 'branch')}`
                   : row.subagents.length ? ` · ${plural(row.subagents.length, 'subagent')}` : ''}
                   {mask && ` · ${r?.redactions ?? row.masked} masked`}
@@ -221,6 +226,7 @@ export function FileImport({ admin, open, onActivity, sample }: Props) {
                   ? 'Select to replace the entire existing session, including its branches. Previous reviews will be outdated.'
                   : 'Another source owns this ID. Use a different session ID or ask an admin to review.'}</span>}
                 {row.error && <span className="imp-error">{row.error}</span>}
+                {row.compact && phase === 'local' && <span className="imp-subline">Removed duplicate records and omitted embedded media. Review the prepared text before sending.</span>}
                 {phase === 'local' && <LocalPreview row={row} />}
                 {r?.warnings.map((w) => <span className="imp-alert" key={w}>{w}</span>)}
               </div>
@@ -248,7 +254,7 @@ export function FileImport({ admin, open, onActivity, sample }: Props) {
             : !admin ? 'The check did not save any sessions.'
             : rows.some((r) => r.phase === 'ready' || r.phase === 'conflict') ? 'Review the selected sessions before saving.'
             : 'Remove invalid files or choose corrected copies.'}</p>}
-          {!hasFiles ? <details>
+          {!hasFiles && !reading ? <details>
             <summary>Import options</summary>
             <div className="imp-row imp-options">
               <select aria-label="Transcript format" value={format} onChange={(e) => setFormat(e.target.value)}>

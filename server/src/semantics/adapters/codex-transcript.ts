@@ -2,7 +2,7 @@
 // capture records, mapping shell/patch/read tools onto Nereus's canonical vocabulary.
 
 import { canonicalJson, sha256 } from '../trajectory/hash.ts';
-import type { Block, CallRecord, CaptureRecord, PromptRecord, Role, Usage } from '../trajectory/model.ts';
+import type { Block, CallRecord, CaptureRecord, InputRecord, PromptRecord, Role, Usage } from '../trajectory/model.ts';
 import { patchFilePath } from '../trajectory/resource.ts';
 import type { TranscriptResult } from './claude-transcript.ts';
 
@@ -14,6 +14,7 @@ const obj = (v: unknown): Raw | null => (v !== null && typeof v === 'object' && 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 const HARNESS_PREFIX = /^\s*<(?:environment_context|permissions\b|collaboration_mode\b|system-reminder\b|turn_aborted\b|user_instructions\b|AGENTS\.md\b)/i;
+const PROJECT_INSTRUCTIONS = /^\s*# AGENTS\.md instructions(?: for [^\n]*)?\r?\n\s*<INSTRUCTIONS>/i;
 
 function makeBlock(role: Role, kind: Block['kind'], apiMsg: string, text: string, ts: string, extra: Partial<Block> = {}): Block {
   return { role, kind, apiMsg, text, payload: null, toolName: null, toolCallId: null, isError: null, ts, ...extra };
@@ -70,6 +71,11 @@ function canonicalCodexTool(rawName: string, rawArgs: unknown): { name: string; 
 }
 
 function parseToolOutput(rawOutput: unknown): { text: string; isError: boolean } {
+  // A custom tool may emit several text blocks, including the printed results
+  // of nested commands. Their individual exits are not the outer tool status.
+  if (Array.isArray(rawOutput)) {
+    return { text: codexMessageText(rawOutput), isError: rawOutput.some((b) => obj(b)?.is_error === true) };
+  }
   const s = typeof rawOutput === 'string' ? rawOutput : JSON.stringify(rawOutput ?? '');
   const trimmed = s.trim();
   if (trimmed.startsWith('{')) {
@@ -120,6 +126,10 @@ export function readCodexTranscript(lines: readonly string[], fallback = new Dat
   let promptHash: string | null = null;
   let promptEmitted = false;
   let msgIndex = 0;
+  let commands = 0;
+  let failedCommands = 0;
+  let turnInput: InputRecord | undefined;
+  let beforeFirstInput = 0;
 
   const pending: {
     blocks: Block[];
@@ -239,8 +249,22 @@ export function readCodexTranscript(lines: readonly string[], fallback = new Dat
       continue;
     }
 
-    if (type === 'event_msg') {
-      const sub = str(payload.type) ?? '';
+    if (type === 'event_msg' || type === 'compacted') {
+      const sub = type === 'compacted' ? type : str(payload.type) ?? '';
+      const item = obj(payload.item);
+      if (sub === 'item_completed' && item?.type === 'CommandExecution') {
+        // Codex may complete several commands or resume a task between two
+        // user messages. Its item ID is not the enclosing tool's call ID.
+        const failed = item.status === 'failed' || (num(item.exit_code) ?? 0) !== 0;
+        commands++;
+        if (failed) failedCommands++;
+        if (turnInput) {
+          const stats = turnInput.commands ??= { total: 0, failed: 0 };
+          stats.total++;
+          if (failed) stats.failed++;
+        } else if (failed) beforeFirstInput++;
+        continue;
+      }
       if (sub === 'task_started') {
         flushPending(ts);
         pending.startTs = ts;
@@ -264,7 +288,9 @@ export function readCodexTranscript(lines: readonly string[], fallback = new Dat
           preTokens: num(payload.pre_tokens) ?? num(payload.tokens_before),
           postTokens: num(payload.post_tokens) ?? num(payload.tokens_after),
         });
-        const summary = str(payload.summary);
+        // Newer rollouts have a top-level compacted record. Its replacement
+        // history repeats prior messages and may hold an opaque compaction item.
+        const summary = str(payload.summary) ?? (type === 'compacted' ? str(payload.message) : null);
         if (summary) {
           records.push({
             type: 'input',
@@ -303,15 +329,17 @@ export function readCodexTranscript(lines: readonly string[], fallback = new Dat
         }
         if (role === 'user') {
           flushPending(ts);
-          const isHarness = HARNESS_PREFIX.test(text);
+          const isHarness = HARNESS_PREFIX.test(text) || PROJECT_INSTRUCTIONS.test(text);
           if (!isHarness && !title) {
             title = text.split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 120) ?? null;
           }
-          records.push({
+          const input: InputRecord = {
             type: 'input',
             block: makeBlock('user', isHarness ? 'attachment' : 'text', str(payload.id) ?? `codex-u-${++msgIndex}`, text, ts),
             opensTurn: !isHarness,
-          });
+          };
+          if (!isHarness) turnInput = input;
+          records.push(input);
           pending.startTs = ts;
           continue;
         }
@@ -356,7 +384,7 @@ export function readCodexTranscript(lines: readonly string[], fallback = new Dat
           type: 'input',
           block: makeBlock('tool', 'tool_result', `codex-tr-${++msgIndex}`, text, ts, {
             toolCallId: callId,
-            isError,
+            isError: isError || payload.is_error === true || payload.status === 'failed',
           }),
           opensTurn: false,
         });
@@ -384,5 +412,9 @@ export function readCodexTranscript(lines: readonly string[], fallback = new Dat
     malformed,
     unresolved: 0,
     hasRequestLog: false,
+    ...(failedCommands ? { warnings: [
+      `Codex reported ${failedCommands} failed ${failedCommands === 1 ? 'command' : 'commands'} out of ${commands.toLocaleString('en-US')}. One tool call can run several commands.`,
+      ...(beforeFirstInput ? [`Command failures before the first user input have no turn link (${beforeFirstInput}).`] : []),
+    ] } : {}),
   };
 }

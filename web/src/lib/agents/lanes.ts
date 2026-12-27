@@ -31,6 +31,8 @@ export interface Turn {
   userInput: string;
   steps: number;
   failedCalls: number;
+  /** Separate from tool calls. Absent in captures without command telemetry. */
+  commands?: { total: number; failed: number };
   compactions: number;
   activeUs: number;
   ctxFirst: number;
@@ -90,6 +92,7 @@ const MIN_SCALE = 200_000;
 
 const turnOf = (r: Row): Turn => ({
   sid: text(r.session_id), no: num(r.turn), userInput: text(r.user_input), steps: num(r.steps), failedCalls: num(r.failed_calls),
+  commands: r.command_count == null ? undefined : { total: num(r.command_count), failed: num(r.failed_commands) },
   compactions: num(r.compactions), activeUs: num(r.active_us), ctxFirst: num(r.ctx_first), ctxLast: num(r.ctx_last), tools: text(r.tools),
   firstStep: num(r.first_step), lastCall: num(r.last_call), exact: r.ctx_exact === null || r.ctx_exact === undefined ? null : num(r.ctx_exact) === 1,
   startedAt: timeOf(r.started_at),
@@ -343,8 +346,8 @@ export function pagesToRead(loaded: number, steps: number, total: number): numbe
   return loaded >= want ? [] : Array.from({ length: Math.ceil((want - first) / STEPS_PAGE) }, (_, i) => first + i * STEPS_PAGE);
 }
 
-export type JumpKind = 'failed' | 'repeated' | 'compaction' | 'subagent';
-export interface JumpTarget { key: string; sid: string; turn: number; stepNo: number }
+export type JumpKind = 'failed' | 'command' | 'repeated' | 'compaction' | 'subagent';
+export interface JumpTarget { key: string; sid: string; turn: number; stepNo: number | null }
 
 /** Where a mark sits in the order of the tree: a sub-agent's marks follow the call that started it. */
 function orderOf(tree: Tree, m: Pick<Mark, 'sid' | 'turn' | 'seq'>): number[] {
@@ -356,8 +359,15 @@ const byOrder = (a: number[], b: number[]): number => {
   return i < 0 ? a.length - b.length : a[i]! - (b[i] ?? -1);
 };
 
-/** What a Jump to button visits, in the order of the tree: steps, or the compactions themselves. */
+/** What a Jump to button visits, in the order of the tree: turns, steps or compactions. */
 export function jumpTargets(tree: Tree, kind: JumpKind): JumpTarget[] {
+  if (kind === 'command') {
+    // Several failed commands can be observed during one turn. No outer call ID is assumed.
+    return [...tree.branches.values()].flatMap((b) => b.turns.filter((t) => t.commands?.failed)
+      .map((t) => ({ t, order: orderOf(tree, { sid: t.sid, turn: t.no, seq: 0 }) })))
+      .sort((a, b) => byOrder(a.order, b.order))
+      .map(({ t }) => ({ key: turnKey(t.sid, t.no), sid: t.sid, turn: t.no, stepNo: null }));
+  }
   const picked = tree.marks.filter((m) => (kind === 'compaction' ? m.kind === 'compaction'
     : m.kind === 'tool_call' && (kind === 'failed' ? m.failed : kind === 'repeated' ? m.repeated : m.child !== null)));
   const sorted = picked.map((m) => ({ m, order: orderOf(tree, m) })).sort((a, b) => byOrder(a.order, b.order));

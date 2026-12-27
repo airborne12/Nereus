@@ -281,6 +281,12 @@
 .ag-thread > .ag-fold.more::before { content: none; }
 .ag-fold:disabled { opacity: 0.6; cursor: default; }
 
+/* Leave room for the task and its status. The selected turn or step shows its time in the detail pane. */
+@media (width < 66rem) {
+  .ag-outline .ag-trow:is(.turn, .step, .branch) { grid-template-columns: minmax(0, 1fr) max-content; }
+  .ag-outline .ag-td { display: none; }
+}
+
 @media (width < 42rem) {
   .ag-sbody { flex-direction: column; }
   .ag-outline { flex: 0 0 46%; max-width: none; border-right: 0; border-bottom: 1px solid var(--color-border); }

@@ -1,4 +1,7 @@
-import { ApiError, get, send } from './http.ts';
+import { ApiError, get, parse, send } from './http.ts';
+
+export const MAX_REQUEST = 32 * 1024 * 1024;
+export const MAX_EXPANDED = 64 * 1024 * 1024;
 
 export type Channel = 'upload' | 'cli' | 'http';
 
@@ -61,13 +64,32 @@ export interface Receipt {
   redactions: number | null;
 }
 
+/** Enforce the actual encoded limits before either validation or a write. */
+async function postSession(path: string, payload: IngestRequest, signal: AbortSignal) {
+  const json = JSON.stringify(payload);
+  const file = new Blob([json]);
+  if (file.size > MAX_EXPANDED) throw new ApiError(413, 'The prepared request exceeds 64 MiB. No partial session was sent.');
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  let body: string | Blob = json;
+  if (file.size >= 1024 * 1024 && typeof CompressionStream !== 'undefined') {
+    const gzip = file.stream().pipeThrough(new CompressionStream('gzip'), { signal });
+    body = await new Response(gzip).blob();
+    headers['content-encoding'] = 'gzip';
+  }
+  if ((typeof body === 'string' ? file.size : body.size) > MAX_REQUEST) {
+    throw new ApiError(413, typeof body === 'string' ? 'This browser cannot compress the request. Use workstation sync.'
+      : 'Compressed request exceeds 32 MiB. No partial session was sent.');
+  }
+  return parse<IngestResponse>(await fetch(path, { method: 'POST', headers, body, signal }));
+}
+
 export const preview = (payload: IngestRequest, signal: AbortSignal) =>
-  send<IngestResponse>('POST', '/api/ingest/agents/validate', payload, signal);
+  postSession('/api/ingest/agents/validate', payload, signal);
 /** The client may lose the response after a commit. Only a receipt for this precise
  * attempt and session can acknowledge the write. Don't transmit the file a second time. */
 export async function ingest(payload: IngestRequest, checked: IngestResponse, signal: AbortSignal): Promise<IngestResponse> {
   try {
-    const result = await send<IngestResponse>('POST', '/api/ingest/agents', payload, signal);
+    const result = await postSession('/api/ingest/agents', payload, signal);
     if (!result || !['imported', 'unchanged'].includes(result.status) || result.session !== checked.session) {
       throw new Error('Missing upload response.');
     }

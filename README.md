@@ -244,6 +244,12 @@ HTTP request. The page generates examples for the current server and checks for 
 session. **Recent activity** links directly to historical imports regardless of the dashboard's
 time filter. See the [step-by-step setup and migration guide (中文)](docs/agent-import.md).
 
+Start with a single main transcript. Drag it into **Upload files**, or run
+`node nereus-ship.mjs --dry-run "/path/to/session.jsonl"` for a local size and masking check.
+For Claude Code and Codex JSONL trees over 32 MiB, both clients check every line and remove
+redundant records and embedded media locally before sending the session. Keep the original for
+archival use. Each request must fit 32 MiB on the wire and 64 MiB after decompression.
+
 Admins can save sessions and issue private `nereus_agent_…` keys. Members can preview files and
 inspect existing sessions. Create a separate Agent key for each backend or workstation and
 rotate it to keep updating the same sessions. Keep the secret in `NEREUS_INGEST_KEY` on a

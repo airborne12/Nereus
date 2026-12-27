@@ -54,12 +54,14 @@ export function turnsSql(db: string, ids: readonly string[]): Statement {
   return {
     title: 'Turns',
     sql: `SELECT t.session_id, t.turn, t.started_at, t.ended_at, u.text AS user_input, t.steps, t.failed_calls, t.compactions,
-       t.active_us, t.ctx_first, t.ctx_last, t.tools, t.first_step, t.last_call, t.ctx_exact
+       t.command_count, t.failed_commands, t.active_us, t.ctx_first, t.ctx_last, t.tools, t.first_step, t.last_call, t.ctx_exact
 FROM (
   SELECT e.session_id, e.turn, min(e.ts) AS started_at, max(coalesce(e.end_ts, e.ts)) AS ended_at,
          max(if(e.kind = 'user_input', e.msg_seq, NULL)) AS asked,
          sum(if(e.kind = 'llm_call', 1, 0)) AS steps,
          sum(if(e.kind = 'tool_call' AND e.status = 'error', 1, 0)) AS failed_calls,
+         max(if(e.kind = 'user_input', cast(e.attrs['command_count'] AS BIGINT), NULL)) AS command_count,
+         max(if(e.kind = 'user_input', cast(e.attrs['failed_commands'] AS BIGINT), NULL)) AS failed_commands,
          sum(if(e.kind = 'compaction', 1, 0)) AS compactions,
          microseconds_diff(max(coalesce(e.end_ts, e.ts)), min(e.ts)) AS active_us,
          min_by(${CTX_TOKENS}, if(e.kind = 'llm_call', e.seq, NULL)) AS ctx_first,

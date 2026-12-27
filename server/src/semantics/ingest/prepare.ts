@@ -66,6 +66,7 @@ function validateParsed(parsed: ParsedTranscript, raw: string, name: string, war
     throw new CompileError(`${name} contains ${parsed.malformed} malformed record(s). Check the file format.`);
   }
   if (parsed.unresolved) warnings.push(`${parsed.unresolved} context references could not be resolved.`);
+  if (parsed.warnings) warnings.push(...parsed.warnings);
   if (!jsonl && Object.keys(parsed.skipped).length) warnings.push('Some message roles were not recognized and will be skipped.');
   if (!parsed.startedAt) warnings.push('No start time was supplied. Missing timestamps will use the time of import.');
   else if (!Number.isFinite(Date.parse(parsed.startedAt))) throw new CompileError('Supply an ISO timestamp for the start time.');
@@ -229,6 +230,12 @@ function prepare(body: Body) {
   if (environment) main.config = { ...(main.config as Body), environment };
   const revision = sha256(canonicalJson({ format, parts, serviceName, userId, environment }));
   const tree = resolveTree(items);
+  const missing = tree.normalised.reduce((n, branch) =>
+    n + branch.events.filter((e) => e.kind === 'tool_call' && e.result_msg == null).length, 0);
+  const orphaned = tree.normalised.reduce((n, branch) =>
+    n + branch.messages.filter((m) => m.kind === 'tool_result' && m.event_seq == null).length, 0);
+  if (missing) warnings.push(`${missing} tool ${missing === 1 ? 'call has' : 'calls have'} no recorded result. Check whether the session is still running.`);
+  if (orphaned) warnings.push(`${orphaned} tool ${orphaned === 1 ? 'result has' : 'results have'} no matching call in this capture.`);
   const summary = {
     session: main.id, format, runtime: main.runtime, title: main.title ?? null, revision, redactions,
     startedAt: main.startedAt, branches: tree.branches.length,

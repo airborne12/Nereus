@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { loadShipperModule } from '../src/cli/ship-agents.ts';
 import { prepareTrajectory } from '../src/semantics/ingest/prepare.ts';
 import { SHIPPER_MJS } from '../src/semantics/ingest/shipper-script.ts';
+import { apiMessageHash } from '../src/semantics/trajectory/hash.ts';
 import { redactTranscript } from '../src/semantics/trajectory/scrub.mjs';
 
 const messages = [
@@ -36,6 +39,20 @@ test('a tree revision includes child metadata and contents but not file selectio
   assert.notEqual(rev([a, b]), rev([b, { ...a, messages: messages.slice(0, 1) }]));
   assert.throws(() => rev([a, a]), /different session ID/);
   assert.throws(() => rev([{ id: 'nested', messages: [] }]), /No supported/);
+});
+
+test('unpaired tool calls and results are visible on preview without manufacturing errors or results', () => {
+  const raw = [
+    { type: 'message', role: 'user', content: 'read the logs' },
+    { type: 'custom_tool_call', call_id: 'a', name: 'exec', input: 'read()' },
+    { type: 'custom_tool_call_output', call_id: 'earlier', output: 'some earlier output' },
+  ].map((payload) => JSON.stringify({ timestamp: '2026-12-27T01:20:00Z', type: 'response_item', payload })).join('\n');
+  const { normalised, summary } = prepareTrajectory({ sessionId: 'unpaired', raw });
+  assert.match(summary.warnings.join(' '), /1 tool call has no recorded result/);
+  assert.match(summary.warnings.join(' '), /1 tool result has no matching call/);
+  const call = normalised[0]!.events.find((event) => event.kind === 'tool_call')!;
+  assert.equal(call.result_msg, null);
+  assert.notEqual(call.status, 'error');
 });
 
 test('mixed, malformed and ambiguous transcripts fail without including the original message', () => {
@@ -81,6 +98,116 @@ test('downloaded CLI runs through a symlinked directory, including macOS tempora
   assert.match(run('--help'), /--sample/);
   writeFileSync(join(dir, 'test.json'), JSON.stringify({ messages: [{ role: 'user', content: 'hello' }] }));
   assert.match(run('--dry-run', 'test.json'), /1 candidate/);
+});
+
+test('downloaded CLI projects a large Codex rollout offline, checks ignored lines and sends only one whole session', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'nereus-large-rollout-'));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const script = join(dir, 'nereus-ship.mjs');
+  writeFileSync(script, SHIPPER_MJS);
+  const cli = await import(pathToFileURL(script).href);
+  const file = join(dir, 'rollout.jsonl');
+  const line = (type: string, payload: object) => JSON.stringify({ type, payload, timestamp: '2026-12-27T01:20:00Z' }) + '\r\n';
+  writeFileSync(file, line('session_meta', { id: 'large-rollout' }));
+  const padding = line('world_state', { content: 'drop-this-' + 'x'.repeat(1024 * 1024) });
+  for (let i = 0; i < 65; i++) appendFileSync(file, padding);
+  const text = 'check\u2028this\u2029file';
+  appendFileSync(file, [
+    line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }),
+    line('response_item', { type: 'reasoning', encrypted_content: 'opaque-private-blob' }),
+    line('response_item', { type: 'custom_tool_call', name: 'exec', input: 'show("password=synthetic-test-token")', call_id: 'a' }),
+    line('token_usage_record', { model: 'test', usage: { input_tokens: 100, cached_input_tokens: 80, output_tokens: 12 } }),
+    line('event_msg', { type: 'item_completed', item: { type: 'CommandExecution', status: 'failed', exit_code: 1, aggregated_output: 'drop-this' } }),
+    line('response_item', { type: 'custom_tool_call_output', call_id: 'a', output: [
+      { type: 'input_text', text: 'first line' }, { type: 'input_text', text: 'second line' },
+    ] }),
+    line('compacted', { message: 'summary', replacement_history: [{ text: 'drop-this' }] }),
+    line('response_item', { type: 'message', role: 'assistant', content: 'done' }).trimEnd(),
+  ].join(''));
+  const opts = cli.parseArgs([file], { NEREUS_INGEST_KEY: 'synthetic' });
+  const bodies: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: { body: Buffer }) => {
+    bodies.push(gunzipSync(init.body).toString('utf8'));
+    return url.endsWith('/check') ? Response.json({ ok: true, unchanged: [], revisions: {} })
+      : Response.json({ ok: true, status: 'imported', session: 'large-rollout' });
+  });
+  const logs: string[] = [];
+  const run = (dryRun: boolean) => cli.shipPass({ ...opts, dryRun }, dir, (s: string) => logs.push(s));
+  assert.equal((await run(true)).failed, 0);
+  assert.equal(bodies.length, 0);
+  assert.match(logs.join(' '), /1 masked .*KiB to send \(compact JSONL\)/);
+  assert.equal((await run(false)).imported, 1);
+  assert.equal(bodies.length, 2);
+  assert.doesNotMatch(bodies[1]!, /drop-this|opaque-private|synthetic-test-token/);
+  const tree = prepareTrajectory(JSON.parse(bodies[1]!));
+  assert.equal(tree.summary.session, 'large-rollout');
+  assert.match(tree.summary.warnings.join(' '), /1 failed command/);
+  const { events, messages } = tree.normalised[0]!;
+  assert.equal(messages[0]!.text, text);
+  assert.equal(messages.find((m) => m.kind === 'tool_result')?.text, 'first line\nsecond line');
+  assert.deepEqual(events.map((e) => e.kind), ['user_input', 'llm_call', 'tool_call', 'compaction', 'llm_call']);
+  assert.deepEqual(events[0]!.attrs, { command_count: 1, failed_commands: 1 });
+  assert.equal(events[1]!.input_tokens, 20);
+  assert.equal(events[2]!.status, 'ok');
+  appendFileSync(file, '\n{"type":"world_state","secret":"sensitive-incomplete"');
+  await assert.rejects(cli.discoverAll(opts), /Invalid JSON on line 75\./);
+  assert.equal(bodies.length, 2);
+});
+
+test('Codex command counts follow user turns across resumed tasks, without claiming a failed tool', () => {
+  const command = (exit_code: number, status = 'completed') => ({
+    type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', exit_code, status } },
+  });
+  const input = (content: string) => ({ type: 'response_item', payload: { type: 'message', role: 'user', content } });
+  const raw = [
+    { type: 'session_meta', payload: { id: 'resumed' } }, command(1),
+    input('Read'), command(0), { type: 'event_msg', payload: { type: 'task_complete' } },
+    { type: 'event_msg', payload: { type: 'task_started' } }, input('<environment_context>'), command(0, 'failed'), command(-1),
+    input('Check'), command(0), input('Finish'),
+  ].map((record) => JSON.stringify({ ...record, timestamp: '2026-12-27T01:20:00Z' })).join('\n');
+  const tree = prepareTrajectory({ raw });
+  assert.match(tree.summary.warnings.join(' '), /3 failed commands out of 5/);
+  assert.match(tree.summary.warnings.join(' '), /before the first user input/);
+  assert.deepEqual(tree.normalised[0]!.events.map((e) => [e.kind, e.attrs]), [
+    ['user_input', { command_count: 3, failed_commands: 2 }],
+    ['user_input', { command_count: 1, failed_commands: 0 }],
+    ['user_input', null],
+  ]);
+});
+
+test('Claude request references survive masking, removal of media, and grouped user and assistant rows', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'nereus-projection-'));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const script = join(dir, 'nereus-ship.mjs');
+  writeFileSync(script, SHIPPER_MJS);
+  const { inspectJsonlFile, projectJsonlFile, redactValue } = await import(pathToFileURL(script).href);
+  const file = join(dir, 'claude.jsonl');
+  const parts = [{ type: 'text', text: 'password=secret-test-text' }, { type: 'image', source: { type: 'base64', data: 'omit-media' } }];
+  const a = { type: 'text', text: 'password=secret-response' };
+  const b = { type: 'text', text: 'reply' };
+  const userHash = apiMessageHash({ role: 'user', content: parts });
+  const assistantHash = apiMessageHash({ role: 'assistant', content: [a, b] });
+  const rows = [
+    { type: 'user', uuid: 'u1', message: { role: 'user', content: [parts[0]] }, toolUseResult: 'omit-duplicate' },
+    { type: 'user', uuid: 'u2', message: { role: 'user', content: [parts[1]] } },
+    { type: 'api-request', id: 'r1', keep: 0, tail: [userHash] },
+    { type: 'assistant', apiBlockIndex: 1, requestRef: 'r1', message: { id: 'a', role: 'assistant', content: [b] } },
+    { type: 'assistant', apiBlockIndex: 0, requestRef: 'r1', message: { id: 'a', role: 'assistant', content: [a] } },
+    { type: 'api-request', id: 'r2', keep: 1, base: 'r1', tail: [assistantHash] },
+    { type: 'assistant', requestRef: 'r2', message: { id: 'b', role: 'assistant', content: [b] } },
+  ];
+  const raw = rows.map((row) => JSON.stringify({ sessionId: 'claude', timestamp: '2026-12-27T01:20:00Z', ...row })).join('\n');
+  writeFileSync(file, raw);
+  const inspected = await inspectJsonlFile(file);
+  const result = await projectJsonlFile(file, inspected, redactValue, 65536);
+  assert.equal(result.count, 2);
+  assert.doesNotMatch(result.text, /secret-test|secret-response|omit-media|omit-duplicate/);
+  const tree = prepareTrajectory({ raw: result.text });
+  assert.deepEqual(tree.summary.warnings, []);
+  assert.deepEqual(tree.normalised[0]!.events.filter((e) => e.kind === 'llm_call').map((e) => [e.ctx_msgs, e.ctx_exact]), [[2, true], [4, true]]);
+  await assert.rejects(projectJsonlFile(file, inspected, redactValue, 16), /Nothing was split/);
+  appendFileSync(file, '\n{"sessionId":"another","type":"session-owner"}');
+  await assert.rejects(inspectJsonlFile(file), /more than one session ID/);
 });
 
 test('shipper defaults to a single explicit source, offline preview and no memories unless enabled', async (t) => {

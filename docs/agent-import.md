@@ -25,7 +25,15 @@
 4. 只勾选要保存的会话。**Already imported** 可以直接打开。**ID in use** 需要先看当前版本，确认后单独选择替换。替换覆盖整棵树，旧版本评审保留在历史中，不能继续作为新版本的训练批准。
 5. 写入途中可以选择 **Stop after current file**。如果网络中断，页面会尝试按请求查回执，已经确认的会话无需重发。**Unconfirmed** 表示没有查到结果。**Retry uploads** 只重试失败或待确认的项目。扫描失败时，已保存的会话仍可打开，点 **Run risk scan** 单独重试。离开页面会清空本地待导入队列。返回后按接收时间在 **Recent activity** 查已保存的会话。
 
-支持 UTF-8 编码的 Claude Code JSONL、Codex CLI JSONL、Gemini CLI JSON、OpenAI / ChatML 对话和 Nereus 中立格式。每个主文件表示一条会话。浏览器一次选择最多 512 个文件、128 MiB，每棵树编码成请求后最多 32 MiB。大目录建议用 CLI 分批同步。
+支持 UTF-8 编码的 Claude Code JSONL、Codex CLI JSONL、Gemini CLI JSON、OpenAI / ChatML 对话和 Nereus 中立格式。每个主文件表示一条会话。浏览器每批最多选 512 个文件、512 MiB 的源文件，本地待预览内容合计最多 128 MiB。大目录建议用 CLI 分批同步。
+
+### 导入一份很长的会话
+
+- 直接选主文件，包含 Claude Code 子代理时选原项目文件夹。对于超过 32 MiB 的 Claude Code 或 Codex JSONL 会话树，浏览器和 CLI 会逐行检查原文件，再在本机整理。CLI 每棵树最多读取 512 MiB，单行最多 64 MiB。浏览器可用 **Cancel reading** 取消本轮选择。检查失败时不会保存半条会话。
+- 本地整理保留用户与助手消息、工具调用及返回、用量、压缩事件、子代理及可解析的请求引用。会跳过重复的工具输出、界面事件、历史副本和不用于展示的二进制内容。截图与文档可显示为类型占位符。请保留原始文件供日后核对。浏览器显示原始大小和整理后的文本大小，**Inspect before sending** 展示待发送内容。常见凭据掩码无法覆盖所有敏感信息。
+- 浏览器会在支持时为大请求启用 gzip。每个请求仍须满足传输不超过 32 MiB、解压后不超过 64 MiB 的限制，外层 JSON 编码也计入。分批选择文件只影响批次大小。单条会话仍然超限时请保留源文件，勿在任意行切断父子关系和工具返回。
+- Claude Code 的空请求消息会占用上下文位置。缺失引用时上下文可能只有部分可还原。Codex 没有请求上下文日志时，页面标注为推断。**Check files** 会提示缺少返回的调用和没有匹配调用的返回。Codex 的一次工具调用可能运行多条命令，导入提示单独列出命令失败数。工具失败数取自外层工具结果，两者可能不同。
+- 在 Codex 会话页点 **failed commands**，可依次查看出现命令失败的对话轮次。每轮按相邻用户输入间记录的命令完成事件统计，包含中途恢复的任务。没有外层调用 ID 时，无法把失败归到某个工具。首条用户输入前的失败只在导入时提示。
 
 ## 从研发电脑同步
 
@@ -41,7 +49,14 @@ node nereus-ship.mjs --check
 node nereus-ship.mjs --sample --environment development
 ```
 
-`--check` 检查身份和表是否可访问，不读取本地轨迹。`--sample` 实际写入一条合成会话并打印链接。点 `lookup_order`，核对订单号 1042 和工具返回的派送状态。它们均可单独运行。先检查要上传的真实文件范围，再明确启动一次同步或持续监听。
+`--check` 检查身份和表是否可访问，不读取本地轨迹。`--sample` 实际写入一条合成会话并打印链接。点 `lookup_order`，核对订单号 1042 和工具返回的派送状态。它们均可单独运行。首次尝试可以只给出一个主文件的路径，CLI 会自动带上同一目录树中的 Claude Code 子代理。
+
+```bash
+node nereus-ship.mjs --dry-run "/path/to/session.jsonl"
+node nereus-ship.mjs --environment development "/path/to/session.jsonl"
+```
+
+需要持续同步时再扩大范围。
 
 ```bash
 node nereus-ship.mjs --source codex --since 24h --dry-run
@@ -49,7 +64,7 @@ node nereus-ship.mjs --source codex --since 24h --environment development --limi
 node nereus-ship.mjs --source codex --since 24h --environment development --watch 30
 ```
 
-- `--dry-run` 完全离线，展示候选文件、子代理数、大小和脱敏数。它无法知道服务器已收到了哪些版本。正式上报先批量核对游标，`--limit` 限制每轮尝试的变更会话数，最新修改的排在前面。`--watch 30` 每 30 秒执行一轮，按 Ctrl+C 退出。
+- `--dry-run` 完全离线，展示候选文件、子代理数、源文件大小、脱敏次数和预计请求大小。`compact JSONL` 代表已在本机整理。它无法知道服务器已收到了哪些版本。正式上报先批量核对游标，`--limit` 限制每轮尝试的变更会话数，最新修改的排在前面。`--watch 30` 每 30 秒执行一轮，按 Ctrl+C 退出。
 - `--source claude` 扫描 `~/.claude/projects/`，`--source codex` 扫描 `~/.codex/sessions/`，`--source gemini` 扫描 `~/.gemini/tmp/*/chats/`。若只想发一个项目，直接传单个文件或目录路径替代 `--source`。`--auto` 显式选择全部三个客户端。`--hook` 单独从标准输入读取含 `transcript_path` 的 JSON 事件。
 - 默认开启本地脱敏、gzip 和风险扫描。父文件、子代理或其元数据有变化时同步整棵树。相同密钥会更新自己之前同步的会话。`--force` 重新检查游标匹配的内容，也不能接管其他写入方的会话。
 - **记忆单独授权**。在页面勾选 **Include memory stores**，或在 `--source claude`、`--source gemini` 或 `--auto` 后显式加 `--memories`。从 Memories 跳转也需勾选授权。先加 `--dry-run` 核对范围。它会上报所选客户端全部项目的完整快照，独立于轨迹的 `--since` 和 `--limit`。Claude 采集项目 `memory/*.md` 条目，跳过索引 `MEMORY.md`。Gemini 从全局 `GEMINI.md` 读取新增记忆段落。默认所有者为 `user@host`，可用 `--owner` 更换显示前缀。项目名也会进入作用域。

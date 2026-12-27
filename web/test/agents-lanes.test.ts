@@ -75,6 +75,21 @@ test('the tree: branches with their turns, the main session, marks, and a scale 
   assert.throws(() => buildTree({ sessions: [], turns: [], marks: [] }), /needs a session/);
 });
 
+test('failed commands visit affected turns once in conversation order, without adding failed call marks', () => {
+  const t = buildTree({ sessions: SESSIONS, marks: MARKS, turns: [
+    turn('m', 2, { command_count: '7', failed_commands: '3' }),
+    turn('a', 1, { command_count: '1', failed_commands: '1' }),
+    turn('m', 1, { command_count: '5', failed_commands: '2' }),
+    turn('m', 3, { command_count: '3', failed_commands: '0' }), turn('m', 4, {}),
+  ] });
+  const targets = jumpTargets(t, 'command');
+  assert.deepEqual(targets.map((x) => [x.key, x.stepNo]), [['t:m:1', null], ['t:a:1', null], ['t:m:2', null]]);
+  assert.equal(nextTarget(targets, 't:m:2')?.key, 't:m:1');
+  assert.equal(t.main.turns[2]!.commands?.failed, 0);
+  assert.equal(t.main.turns[3]!.commands, undefined);
+  assert.deepEqual(jumpTargets(t, 'failed'), jumpTargets(tree, 'failed'));
+});
+
 test('light rows become steps with their tool calls, and compactions, in order', () => {
   const list = itemsOf(M1 as never);
   assert.deepEqual(list.map((i) => (i.type === 'step' ? [i.step.seq, i.step.no, i.step.tools.map((t) => t.name)] : 'cut')),

@@ -36,8 +36,13 @@ export function labelFor(table: string, sessionId: string, index: number, rows: 
 }
 
 export async function writeBranch(load: Load, n: Normalised, run = ''): Promise<{ table: string; rows: number; loaded: number; skipped: number }[]> {
+  // Stream Load parses strings in VARIANT columns as JSON documents. A custom
+  // tool can take source text, or even the literal string "true". Encode scalar
+  // strings as JSON strings so neither strict parsing nor type inference loses them.
+  const messages = n.messages.map((r) => typeof r.payload === 'string' ? { ...r, payload: JSON.stringify(r.payload) } : r);
+  const events = n.events.map((r) => typeof r.args === 'string' ? { ...r, args: JSON.stringify(r.args) } : r);
   const tables: [string, readonly object[]][] = [
-    ['agent_prompts', n.prompts], ['agent_messages', n.messages], ['agent_events', n.events], ['agent_contexts', n.contexts],
+    ['agent_prompts', n.prompts], ['agent_messages', messages], ['agent_events', events], ['agent_contexts', n.contexts],
   ];
   const report: { table: string; rows: number; loaded: number; skipped: number }[] = [];
   for (const [table, rows] of tables) {
