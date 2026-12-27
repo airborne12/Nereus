@@ -24,11 +24,15 @@ import { freshMetaDb } from '../test/meta-helper.ts';
 import { applySchemaFile } from '../test/schema-helper.ts';
 import { demoMemoryRows, demoTelemetryRows, tasks, writeTask } from './material.ts';
 
+function demoLoader(db: string) {
+  const cfg = streamLoadConfigFromEnv();
+  return (table: string, label: string, rows: readonly object[]) => streamLoad(cfg, db, table, label, rows);
+}
+
 export async function seedDemoData(doris: Doris, db: string, pool: pg.Pool, now = Date.now(), signal?: AbortSignal) {
   const dir = await mkdtemp(join(tmpdir(), 'nereus-walkthrough-'));
   try {
-    const cfg = streamLoadConfigFromEnv();
-    const load = (table: string, label: string, rows: readonly object[]) => streamLoad(cfg, db, table, label, rows);
+    const load = demoLoader(db);
     const deps = { doris, db, load, leases: new Leases(pool) };
     for (const task of tasks) {
       signal?.throwIfAborted();
@@ -58,7 +62,7 @@ export async function seedDemoData(doris: Doris, db: string, pool: pg.Pool, now 
   }
 }
 
-export async function startDemo(now = Date.now(), port = 0, signal?: AbortSignal) {
+export async function startDemo(now = Date.now(), port = 0, signal?: AbortSignal, { empty = false } = {}) {
   const webDir = fileURLToPath(new URL('../../web/dist/', import.meta.url));
   await access(join(webDir, 'index.html')).catch(() => { throw new Error('Build the UI first with npm --prefix ../web run build'); });
   const db = 'nereus_walkthrough_' + randomUUID().replaceAll('-', '').slice(0, 12);
@@ -81,7 +85,7 @@ export async function startDemo(now = Date.now(), port = 0, signal?: AbortSignal
       await applySchemaFile(doris, file, db);
     }
     meta = await freshMetaDb();
-    const load = await seedDemoData(doris, db, meta.pool, now, signal);
+    const load = empty ? demoLoader(db) : await seedDemoData(doris, db, meta.pool, now, signal);
     signal?.throwIfAborted();
     const store = new AuthStore(meta.pool);
     server = createApp({ doris, db, auth: { store, secureCookie: false }, content: new ContentStore(meta.pool),

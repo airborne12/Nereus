@@ -83,7 +83,7 @@ Every `/api/*` call except `/api/auth/*` needs a login: the browser's session co
 | `POST /api/ingest/sessions` (ingestion key; CORS) | browser SDK: replay chunks and session events |
 | `GET /api/rum/sessions?where=&language=&filters=&from=&to=`, `GET /api/rum/sessions/<id>?from=&to=` | sessions with a matching event; one session's events and replay |
 | `GET /api/rum/sessions/by-trace/<trace id>?from=&to=` | the session whose request started a trace |
-| `GET`/`POST /api/ingest-keys`, `DELETE …/<id>` (admins) | ingestion keys for the browser SDK |
+| `GET`/`POST /api/ingest-keys`, `DELETE …/<id>`, `POST …/<id>/rotate` (admins) | browser SDK keys and private Agent keys. Only active Agent keys support rotation |
 
 Users, sessions and keys: passwords are scrypt hashes, session and API key tokens are 256-bit
 random values stored as SHA-256 hashes, sessions last 7 days, 10 failed logins per address and
@@ -238,9 +238,21 @@ Privacy and security:
 
 ## Agent trajectories
 
+Start in **Data sources** (`/agents/imports`). Preview a sample or masked file before importing,
+sync a developer workstation with a standalone Node 20+ client, or connect a backend with an
+HTTP request. The page generates examples for the current server and checks for the first
+session. **Recent activity** links directly to historical imports regardless of the dashboard's
+time filter. See the [step-by-step setup and migration guide (中文)](docs/agent-import.md).
+
+Admins can save sessions and issue private `nereus_agent_…` keys. Members can preview files and
+inspect existing sessions. Create a separate Agent key for each backend or workstation and
+rotate it to keep updating the same sessions. Keep the secret in `NEREUS_INGEST_KEY` on a
+trusted backend. Existing `nereus_ingest_…` keys remain browser-only. When upgrading an older
+shipper, download the current CLI and issue a new Agent key before resuming sync.
+
 For a new installation or an upgrade, run `schema/apply.sh` before starting the new API.
-This creates `agent_reviews` alongside the existing agent tables. Give the API account
-`SELECT_PRIV` and `LOAD_PRIV` on this table. Review writes also use the service's existing
+This creates `agent_reviews` and the five `agent_import_*` staging tables alongside the existing
+agent tables. Grant access to the [writable tables](#security) before importing. Review writes also use the service's existing
 PostgreSQL lease table. Keep review history when replacing a transcript. It has no automatic
 expiry, so apply your retention policy to the reviewers' notes and identities separately.
 
@@ -264,7 +276,7 @@ step 2 and compare it with the original request. Ctrl+C drops the demo databases
 `DEMO_PORT` to choose a port. This demo runs the built app with real queries and synthetic
 transcripts. The separate static Search demo is unchanged.
 
-### Importing Claude Code transcripts
+### Operator tool for direct Claude Code imports
 
 Create the agent tables (`schema/apply.sh` applies `schema/003_agent_tables.sql`; `-a` sets their
 retention in days, 365 by default), then import transcripts:
@@ -374,8 +386,8 @@ do not judge the same rule.
 
 ### Agent trajectory API
 
-Signed-in users and API keys can read the agent routes. Only admins can publish task reviews
-or write and try judges. Query responses include the SQL that ran and `elapsedMs`. Invalid
+Signed-in users and user API keys can read the agent routes. Private Agent keys can only
+use the import endpoints. Only admins can publish task reviews or write and try judges. Query responses include the SQL that ran and `elapsedMs`. Invalid
 queries return 400.
 
 | Route | Answers |
@@ -384,7 +396,13 @@ queries return 400.
 | `GET /api/agents/runtime?from=&to=&sort=&model=&version=&prompt=` | Totals (including prefix-cache hit %, TTFT p95 and estimated USD cost), 24 time buckets, per-tool reliability breakdown and up to 20 calls by `tool`, `model`, `tokens`, `errors` or `cache` |
 | `GET /api/agents/telemetry?traces=id1,id2` | Correlated backend microservice spans (`otel_traces`) and logs (`otel_logs`) in the same Doris database for agent events carrying a `trace_id` |
 | `GET /api/agents/sessions/<root>/context-loss?q=` | Paper 3.3.1 compaction amnesia check: dropped context blocks (`rel = 'out'`), whether a searched constraint survived in the summary, and repeated lookups caused by context eviction |
-| `POST /api/ingest/agents` | Live HTTP trajectory ingestion (`format: 'claude-jsonl' \| 'neutral'`), authorised by a `nereus_ingest_…` key or API key |
+| `POST /api/ingest/agents` | Store a full session tree with an Agent key, admin login or admin API key. Send `messages`, `raw`, `jsonl`, `lines` or `branches`. Supports Claude Code, Codex, Gemini, OpenAI chat and neutral trees |
+| `POST /api/ingest/agents/validate` | Parse and classify the same payload before saving. Also available to members |
+| `POST /api/ingest/agents/verify` | Check authorization and table availability without writing a session |
+| `POST /api/ingest/agents/check` | Check up to 2,000 session cursors for the current writer |
+| `POST /api/ingest/agents/memories` | Sync explicit, complete Claude or Gemini memory stores |
+| `GET /api/agents/imports` | Up to 50 receipts from the last 30 days. Filter by channel, environment, setup ID, errors or Agent key (admins) |
+| `GET /sdk/nereus-ship.mjs` | Download the standalone Node.js workstation client |
 | `POST /api/agents/mcp` | Read-only MCP JSON-RPC endpoint exposing `trajectory_search` and `trajectory_read` for live agents |
 | `GET /api/agents/memories/<agent>/<scope>/<name>` | One captured agent memory with its versions, read/write events and incremental validity fold history |
 | `GET /api/agents/sessions/<root>/signals` | Examples of failed tools with any later success, recorded step violations, safety flags and the final model step |
@@ -584,6 +602,20 @@ Deployment checklist:
   GRANT SELECT_PRIV ON otel.* TO 'nereus'@'%';
   GRANT LOAD_PRIV ON otel.rum_sessions TO 'nereus'@'%';
   GRANT LOAD_PRIV ON otel.agent_reviews TO 'nereus'@'%';
+  -- Add these grants for trajectory ingestion and risk scans.
+  GRANT LOAD_PRIV ON otel.agent_sessions TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_messages TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_events TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_contexts TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_prompts TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_risks TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_import_sessions TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_import_messages TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_import_events TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_import_contexts TO 'nereus'@'%';
+  GRANT LOAD_PRIV ON otel.agent_import_prompts TO 'nereus'@'%';
+  -- Add this grant for memory snapshots.
+  GRANT LOAD_PRIV ON otel.agent_memories TO 'nereus'@'%';
   -- Optional second layer: refuse table functions that reach other hosts, and exports.
   CREATE SQL_BLOCK_RULE nereus_no_external PROPERTIES (
     'sql' = '(?i)\\b(http|s3|hdfs|local)\\s*\\(|\\binto\\s+outfile\\b', 'global' = 'false', 'enable' = 'true');
@@ -597,8 +629,9 @@ Deployment checklist:
   for the links in alert messages.
 - **Webhooks** are added by admins only and members never see their URLs: they are the one place
   the service sends requests to an address someone typed.
-- **Ingestion keys** are public by design (they sit in web pages) and can only write session rows;
-  see [Client sessions](#client-sessions) for the limits.
+- **Browser SDK keys** are intended for public pages and only write [client sessions](#client-sessions).
+  **Agent keys** are private writers. Keep them off public pages, out of shell history and out
+  of source control. Use HTTPS for remote imports and set upload and rate limits at the proxy.
 
 Report vulnerabilities privately through GitHub's security advisories for this repository.
 

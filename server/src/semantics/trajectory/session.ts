@@ -2,7 +2,7 @@
 // step rows the lanes draw, and what the right side reads for a turn, a step or a compaction.
 
 import { CompileError, sqlString } from '../search/compile.ts';
-import { CTX_TOKENS } from './pages.ts';
+import { CTX_TOKENS, SESSION_ENV } from './pages.ts';
 import { sessionId, type Statement } from './query.ts';
 import { REVIEW_FIELDS, reviewJoin, SOURCE_VERSION } from './reviews.ts';
 export { sessionId } from './query.ts';
@@ -23,12 +23,12 @@ function count(n: number, name: string): number {
 }
 
 const TREE = ['session_id', 'root_id', 'parent_id', 'parent_seq', 'kind', 'agent_name', 'title', 'model', 'prompt_hash', 'runtime', 'runtime_version',
-  'user_id', 'started_at', 'last_event_at', 'last_seq', 'turns', 'steps', 'tool_calls', 'tool_errors', 'subagents', 'compactions',
+  'service_name', 'user_id', 'started_at', 'last_event_at', 'last_seq', 'turns', 'steps', 'tool_calls', 'tool_errors', 'subagents', 'compactions',
   'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'peak_ctx_tokens', 'active_us', 'safety_risks', 'first_input', 'last_output'];
 
 /** The root's review covers the whole tree. Sub-agents have no independent outcome. */
 function trees(db: string, predicate: string, order: string): string {
-  return `SELECT ${TREE.map((col) => `s.${col}`).join(', ')}, ${SOURCE_VERSION} AS source_version,
+  return `SELECT ${TREE.map((col) => `s.${col}`).join(', ')}, ${SESSION_ENV} AS environment, ${SOURCE_VERSION} AS source_version,
     ${REVIEW_FIELDS}
 FROM ${db}.agent_sessions s
 ${reviewJoin(db)}

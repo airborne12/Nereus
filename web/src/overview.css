@@ -353,49 +353,17 @@ button.ov-metric:hover, .ov-row:hover, .ov-call:hover, .ov-pair:hover, .ov-segme
 }
 .train-think { color: var(--color-text-secondary) !important; background: var(--color-bg); padding: 0 var(--spacing-02); border-radius: var(--radius-control); }
 
-/* Import of trajectories and memories. */
-.imp-tabs { margin-bottom: var(--spacing-05); padding: 0; }
-.imp-tabs button { white-space: nowrap; }
-.imp-panel { display: flex; flex-direction: column; gap: var(--spacing-04); }
-.imp-panel :is(h3, p), .imp-panel .train-controls { margin: 0; }
-.imp-panel h3 { min-width: 0; overflow-wrap: anywhere; }
-.imp-panel .ov-between > button { flex-shrink: 0; white-space: nowrap; }
-.imp-panel :is(p, .imp-drop) code { overflow-wrap: anywhere; }
-.imp-drop {
-  display: flex; align-items: center; gap: var(--spacing-05); flex-wrap: wrap; padding: var(--spacing-05);
-  border: 1px dashed var(--color-border-strong); border-radius: var(--radius-panel); background: var(--color-bg);
+/* First use replaces the empty outcome queue with import choices. */
+.ov-body .ov-first { max-width: var(--layout-page); overflow: visible; margin-inline: 0; display: grid; gap: var(--spacing-04); }
+.ov-first > p { max-width: var(--layout-text); }
+.ov-example { padding: var(--spacing-05); display: grid; gap: var(--spacing-05); justify-items: start; }
+.ov-example > div { display: grid; gap: var(--spacing-02); }
+.ov-example ol { list-style: none; display: grid; gap: var(--spacing-03); }
+.ov-example li { display: flex; flex-direction: column; gap: var(--spacing-02) var(--spacing-04); align-items: baseline; font: var(--type-body); }
+@media (width >= 42rem) {
+  .ov-example li { flex-direction: row; }
 }
-.imp-drop.is-drag { border-color: var(--color-link); background: var(--color-selected); }
-.imp-drop > div { display: flex; flex-direction: column; gap: var(--spacing-01); flex: 1; min-width: min(100%, 24ch); }
-.imp-queue ul { list-style: none; margin: var(--spacing-02) 0 0; padding: 0; max-height: var(--layout-panel); overflow: auto; }
-.imp-queue li {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-04); min-height: var(--row-height);
-  border-top: 1px solid var(--color-border); font: var(--type-label);
-}
-.imp-queue li code { min-width: 0; overflow-wrap: anywhere; }
-.imp-queue li span { white-space: nowrap; }
-.imp-table { width: 100%; border-collapse: collapse; margin-top: var(--spacing-02); font: var(--type-label); }
-.imp-table :is(th, td) { height: var(--row-height); padding: var(--spacing-02) var(--spacing-03); border-top: 1px solid var(--color-border); text-align: left; }
-.imp-table :is(th, td):first-child { padding-left: 0; }
-.imp-table :is(th, td):last-child { padding-right: 0; text-align: right; white-space: nowrap; }
-.imp-table th { border-top: 0; color: var(--color-text-secondary); font-weight: 600; }
-.imp-table td small { display: block; overflow-wrap: anywhere; }
-.imp-table td .ag-pill { display: inline-block; }
-.imp-table td:nth-child(2) { white-space: nowrap; }
-.imp-keybar { align-items: flex-start; flex-wrap: wrap; }
-.imp-keybar > div { flex: 1; min-width: min(100%, 36ch); }
-.imp-keybar p { margin-top: var(--spacing-02); }
-.imp-key { padding: var(--spacing-03) var(--spacing-04); border-radius: var(--radius-control); background: var(--color-bg); font: var(--type-label); }
-.imp-key code { overflow-wrap: anywhere; }
-.imp-snippet pre {
-  margin: var(--spacing-02) 0 0; padding: var(--spacing-03) var(--spacing-04); border: 1px solid var(--color-border); border-radius: var(--radius-control);
-  background: var(--color-bg); font: var(--type-code); overflow-x: auto; white-space: pre;
-}
-@media (width < 42rem) {
-  .imp-tabs button { flex: 1 1 auto; padding: 0 var(--spacing-02); }
-  .imp-table thead { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); }
-  .imp-table tr { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: var(--spacing-03) 0; border-top: 1px solid var(--color-border); }
-  .imp-table td { height: auto; padding: var(--spacing-02) 0; border-top: 0; }
-  .imp-table td:is(:first-child, :nth-child(3)) { grid-column: 1 / -1; }
-  .imp-table td:nth-child(2) { display: none; }
-}
+.ov-example strong { display: flex; gap: var(--spacing-03); align-items: center; min-width: 12ch; color: var(--color-text-secondary); }
+.ov-example strong::before { content: ""; width: var(--spacing-03); height: var(--spacing-03); border-radius: var(--radius-full); background: var(--color-border-strong); }
+.ov-example li:nth-child(2) strong::before { background: var(--color-tool); }
+.ov-example li:last-child strong::before { background: var(--color-model); }

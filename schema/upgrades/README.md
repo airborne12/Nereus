@@ -1,5 +1,21 @@
 # Telemetry schema upgrades
 
+## Agent ingestion and existing private shippers
+
+Before starting this version, apply `schema/apply.sh` to the target database. In an existing
+installation with current Agent tables, the last five `CREATE TABLE IF NOT EXISTS … LIKE`
+statements in [003_agent_tables.sql](../003_agent_tables.sql) add the import staging tables.
+Each must match the destination column layout, including on later upgrades. Configure
+[read and write privileges](../../README.md#security) for the API and direct importer. Keep
+staging tables under the same data protection and retention policies as the destinations.
+Do not run the old direct importer concurrently with the new writer for the same sessions.
+
+The server applies [PostgreSQL migration 007](../../server/migrations/007_agent_imports.sql)
+on startup. Existing public keys remain valid for the browser SDK. For each workstation
+or application, create a private **Agent** key under **Data sources**, update the secret
+and download the matching shipper. Verify access and send a sample before resuming imports.
+See the [migration and recovery checklist](../../docs/agent-import.md).
+
 ## Preserve nested attribute strings
 
 Fresh installations use VARIANT for span events, span links and metric exemplars.

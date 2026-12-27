@@ -105,7 +105,7 @@ export interface CodexTranscriptResult extends TranscriptResult {
   isSubagent: boolean;
 }
 
-export function readCodexTranscript(lines: readonly string[]): CodexTranscriptResult {
+export function readCodexTranscript(lines: readonly string[], fallback = new Date(0).toISOString()): CodexTranscriptResult {
   const records: CaptureRecord[] = [];
   const skipped: Record<string, number> = {};
   let malformed = 0;
@@ -193,7 +193,7 @@ export function readCodexTranscript(lines: readonly string[]): CodexTranscriptRe
       malformed += 1;
       continue;
     }
-    const ts = str(row.timestamp) ?? startedAt ?? new Date(0).toISOString();
+    const ts = str(row.timestamp) ?? startedAt ?? fallback;
     if (!startedAt && str(row.timestamp)) startedAt = str(row.timestamp);
     const type = str(row.type) ?? 'unknown';
     const payload = obj(row.payload) ?? {};
@@ -370,8 +370,8 @@ export function readCodexTranscript(lines: readonly string[]): CodexTranscriptRe
     skipped[type] = (skipped[type] ?? 0) + 1;
   }
 
-  flushPending(startedAt ?? new Date(0).toISOString());
-  ensurePrompt(startedAt ?? new Date(0).toISOString());
+  flushPending(startedAt ?? fallback);
+  ensurePrompt(startedAt ?? fallback);
 
   return {
     records,

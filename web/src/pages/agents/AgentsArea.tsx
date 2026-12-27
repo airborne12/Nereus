@@ -2,6 +2,7 @@ import { memoryPath } from '../../lib/agents/memories.ts';
 import { MEMORIES, MESSAGES, RISKS, SESSIONS, STEPS } from '../../lib/agents/pages.ts';
 import type { Go } from '../../Root.tsx';
 import { ComparePage } from './ComparePage.tsx';
+import { ImportsPage } from './ImportsPage.tsx';
 import { JudgeForm } from './JudgeForm.tsx';
 import { JudgePage } from './JudgePage.tsx';
 import { JudgesPage } from './JudgesPage.tsx';
@@ -19,6 +20,7 @@ export function AgentsArea({ path, search, go, admin }: { path: string; search: 
     try { id = decodeURIComponent(id); } catch { /* shown as written; the API refuses a bad id */ }
     return <SessionPage key={id} id={id} search={search} go={go} admin={admin} />;
   }
+  if (path === '/agents/imports') return <ImportsPage search={search} go={go} admin={admin} />;
   if (path === '/agents/compare') return <ComparePage key={search} search={search} go={go} />;
   if (path === '/agents/sequences') return <SequencesPage search={search} go={go} />;
   if (path === '/agents/judges') return <JudgesPage go={go} admin={admin} />;
@@ -32,6 +34,6 @@ export function AgentsArea({ path, search, go, admin }: { path: string; search: 
   const memory = memoryPath(path);
   if (memory) return <MemoryPage key={path} memoryRef={memory} go={go} />;
   const def = [SESSIONS, STEPS, MESSAGES, RISKS, MEMORIES].find((page) => path === `/agents/${page.name}`);
-  if (!def) return <OverviewPage go={go} search={search} admin={admin} />;
-  return <TablePage key={def.name} def={def} search={search} go={go} admin={admin} />;
+  if (!def) return <OverviewPage go={go} search={search} />;
+  return <TablePage key={def.name} def={def} search={search} go={go} />;
 }

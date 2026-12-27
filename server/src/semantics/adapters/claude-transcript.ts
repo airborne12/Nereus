@@ -207,7 +207,7 @@ function syntheticError(r: Raw, ts: string): CaptureRecord {
   return { type: 'error', ts, message: contentText(messageOf(r).content) || 'API error', attempt: null, maxAttempts: null, retryInMs: null };
 }
 
-export function readTranscript(lines: readonly string[]): TranscriptResult {
+export function readTranscript(lines: readonly string[], fallback = new Date(0).toISOString()): TranscriptResult {
   const { rows, malformed } = parse(lines);
   const ix = indexRows(rows);
   const hasRequestLog = ix.requests.size > 0;
@@ -259,7 +259,7 @@ export function readTranscript(lines: readonly string[]): TranscriptResult {
     const last = rows.reduce((a, b) => ((str(b.timestamp) ?? '') > (str(a.timestamp) ?? '') ? b : a));
     const ref = str(first.requestRef);
     const req = ref ? ix.requests.get(ref) : undefined;
-    const startTs = (req && str(req.timestamp)) ?? tsOf(first, '');
+    const startTs = (req && str(req.timestamp)) ?? tsOf(first, startedAt ?? fallback);
     const endTs = tsOf(last, startTs);
     let context: ContextDelta | null = null;
     if (req && ref) {
@@ -284,7 +284,7 @@ export function readTranscript(lines: readonly string[]): TranscriptResult {
     const ts = str(r.timestamp);
     if (ts && !startedAt) startedAt = ts;
     if (str(r.version)) runtimeVersion = r.version as string;
-    const when = ts ?? startedAt ?? new Date(0).toISOString();
+    const when = ts ?? startedAt ?? fallback;
     if (r.type === 'ai-title') title = str(r.aiTitle) ?? title;
     else if (r.type === 'user') { records.push(...userRecords(r, when)); publish(String(r.uuid)); }
     else if (r.type === 'attachment') { if (!hasRequestLog) records.push(...attachmentRecords(r, when)); }

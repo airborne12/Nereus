@@ -185,11 +185,26 @@ function Webhooks() {
 /** Keys for the browser SDK: they only write session data, so they can sit in public pages. */
 function IngestKeys() {
   const [keys, setKeys] = useState<api.IngestKey[]>([]);
+  const [rotate, setRotate] = useState<api.IngestKey | null>(null);
+  const [rotated, setRotated] = useState<{ id: number; key: string } | null>(null);
+  const [rotating, setRotating] = useState(false);
   const [name, setName] = useState('');
   const [created, setCreated] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = () => api.ingestKeys.list().then((r) => setKeys(r.keys), (e) => setError(e.message));
   useEffect(() => { load(); }, []);
+  async function replaceSecret() {
+    if (!rotate || rotating) return;
+    setRotating(true);
+    setError(null);
+    try {
+      setRotated(await api.ingestKeys.rotate(rotate.id));
+      setRotate(null);
+      await load();
+    } catch (e) { setError((e as Error).message); }
+    finally { setRotating(false); }
+  }
+
   async function create(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -204,7 +219,7 @@ function IngestKeys() {
   return (
     <section className="card">
       <h2>Ingestion keys</h2>
-      <p className="muted">For the browser SDK (Client sessions). An ingestion key can only send session data, never read anything, so it is safe in a web page. Anyone who has it can send data, so revoke it when it leaks into the wrong place.</p>
+      <p className="muted">Create browser SDK keys here for Client sessions. Create private Agent keys in <a href="/agents/imports?source=cli">Data sources</a>. Never embed an Agent key in a web page.</p>
       <form className="row" onSubmit={create}>
         <input aria-label="Ingestion key name" placeholder="Name, e.g. shop website" required value={name} onChange={(e) => setName(e.target.value)} />
         <button type="submit" className="btn primary">Create ingestion key</button>
@@ -218,20 +233,43 @@ function IngestKeys() {
 </script>`}</pre>
         </div>
       )}
+      {rotate && <div className="warning">
+        <p>Rotate <strong>{rotate.name}</strong>? The current secret will stop working immediately. Update the sending client with the new secret to continue updating its sessions.</p>
+        <div className="row">
+          <button className="btn" disabled={rotating} onClick={() => setRotate(null)}>Cancel</button>
+          <button className="btn primary" disabled={rotating} onClick={() => void replaceSecret()}>Replace secret</button>
+        </div>
+      </div>}
+      {rotated && <div className="fresh-key" role="status">
+        <div>Save the new private Agent key now. Update NEREUS_INGEST_KEY before the next sync.</div>
+        <code data-testid="rotated-agent-key">{rotated.key}</code>
+        <CopyButton className="btn" text={rotated.key}>Copy Agent key</CopyButton>
+        <button className="btn" onClick={() => setRotated(null)}>Dismiss</button>
+      </div>}
       {error && <div className="error" role="alert">{error}</div>}
       <table className="list">
-        <thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Last used</th><th /></tr></thead>
+        <thead><tr><th>Name</th><th>Use</th><th>Key</th><th>Created</th><th>Last used</th><th /></tr></thead>
         <tbody>
           {keys.map((k) => (
             <tr key={k.id} className={k.revoked ? 'muted' : ''}>
               <td>{k.name}</td>
+              <td>{k.target === 'agents' ? 'Agent · private' : 'Browser SDK'}</td>
               <td className="mono small">{k.prefix}…</td>
               <td className="small">{k.createdBy ?? ''} {new Date(k.createdAt).toLocaleDateString()}</td>
               <td className="small">{k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : 'never'}</td>
-              <td>{k.revoked ? 'revoked' : <button type="button" className="btn small" aria-label={`Revoke ingestion key ${k.name}`} onClick={() => api.ingestKeys.revoke(k.id).then(load, (e) => setError(e.message))}>Revoke</button>}</td>
+              <td>{k.revoked ? 'revoked' : <>
+                {k.target === 'agents' && <button type="button" className="btn small" aria-label={`Rotate Agent key ${k.name}`}
+                  disabled={!!rotate || !!rotated} onClick={() => setRotate(k)}>Rotate</button>}{' '}
+                <button type="button" className="btn small" aria-label={`Revoke ingestion key ${k.name}`} disabled={rotating}
+                  onClick={() => api.ingestKeys.revoke(k.id).then(() => {
+                    if (rotate?.id === k.id) setRotate(null);
+                    if (rotated?.id === k.id) setRotated(null);
+                    return load();
+                  }, (e) => setError(e.message))}>Revoke</button>
+              </>}</td>
             </tr>
           ))}
-          {keys.length === 0 && <tr><td colSpan={5} className="muted">No ingestion keys yet.</td></tr>}
+          {keys.length === 0 && <tr><td colSpan={6} className="muted">No ingestion keys yet.</td></tr>}
         </tbody>
       </table>
     </section>

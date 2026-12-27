@@ -12,7 +12,7 @@ Nereus 基于 **Apache Doris** 将 **Agent 认知层轨迹（Context / Reasoning
    - 自动采集 Claude Code / Gemini CLI 记忆库（`agent_memories`），通过 **Fold Judge（论文 3.2.2）** 随新会话读取增量判定每条记忆当前是否有效（`Holds` / `In doubt` / `Out of date`），并通过 **`POST /api/agents/mcp`**（`trajectory_search` / `trajectory_read`）让运行中的 Agent 直接检索历史轨迹与经验；
    - **Dataset Builder（RFT / SFT & DPO）** 同时支持严格的人工审批导出（`Reviewer-approved`）与规模化自动清洗（`Approved + auto-clean`：零未恢复错误、零安全风险、零 Judge 违规），支持可选保留 **`thinking` 推理链（`reasoning_content`）**、可选包含子代理轨迹、**一键导出 DPO 正负样本偏好对（`chosen` vs `rejected`）**，以及内置 API Key / 私钥 / 凭据自动脱敏（`[REDACTED]`）。
 3. **准实时流式入库 + 前缀缓存/成本诊断 + 同库下钻后端分布式 Trace（Agent 运维）**：
-   - 支持 **`POST /api/ingest/agents` 在线 HTTP 流式写入** 与 **`import-transcripts.ts --watch` 持续目录增量采集**；
+   - 支持 **`POST /api/ingest/agents` 按完整会话快照写入** 与 **`import-transcripts.ts --watch` 持续目录增量采集**；
    - **Runtime** 页直接监控 **Prefix Cache Hit %**、**TTFT p95**、**估算美元成本（Est. cost）** 与按工具聚合的错误率/延迟/关联 Trace 数；
    - **Timeline** 给出回合级关键路径等待归因（模型推理 vs 外部工具 I/O vs 子代理等待），且任何携带 `trace_id` 的慢调用或报错调用可**原地展开同一 Doris 库中的 `otel_traces` 微服务 Span 与 `otel_logs` 错误日志**。
 
@@ -60,33 +60,23 @@ DORIS_HOST=127.0.0.1 DORIS_PORT=9030 DORIS_BE_HTTP_URL=http://127.0.0.1:8040 \
 
 ---
 
-## 生产接入与三种导入方式
+## 在 Data sources 接入自己的数据
 
-Nereus 提供覆盖**临时演示、研发机持续采集、自研生产 Agent 在线上报**的完整三层导入体系（无需向开发机暴露内网 Doris 或 PostgreSQL 端口）：
+先用一条能核对结果的任务验收。打开 **Data sources**，选择 **Try a sample session**，展开 **Inspect before sending** 检查内容，再用 **Check files** 查看服务端识别结果。管理员可以选择 **Import 1 session** 并打开会话，确认订单查询工具的输入、返回值与最后回复。普通成员可预检和查看现有数据。
 
-1. **Web 端一键拖拽导入（`Overview / Sessions → Import`）**：
-   - 支持直接在浏览器拖入或选择 `.jsonl` / `.json` 文件（同时选入 `agent-*.jsonl` 与 `.meta.json` 会自动组装主会话与子代理树）；
-   - 自动识别 **Claude Code**（`.jsonl`）、**OpenAI Codex CLI**（`rollout-*.jsonl`）、**Gemini CLI**（`session-*.json`）、**OpenAI / ChatML** 对话与 **Nereus Neutral** 格式；
-   - 默认在浏览器本地先完成 API Key / Token / 私钥脱敏（`Scrub secrets in browser before upload`），入库后即时触发安全序列规则扫描并支持一键打开该会话。
-2. **零依赖远程同步 CLI 工具（`nereus-ship.mjs`，无需克隆仓库或安装 npm 包）**：
-   - 服务端直接托管于 `GET /sdk/nereus-ship.mjs`（仓库内亦可通过 `npm --prefix server run ship -- ...` 调用）；
-   - 自动发现本机 `~/.claude/projects`、`~/.codex/sessions`、`~/.gemini` 轨迹与 `MEMORY.md` / `GEMINI.md` 记忆文件，先通过 `/api/ingest/agents/check` 批量比对游标跳过未变更历史会话，再经 Gzip 压缩增量上传：
-     ```bash
-     curl -fsSL http://127.0.0.1:8090/sdk/nereus-ship.mjs -o nereus-ship.mjs
-     # 单次同步最近 7 天会话与记忆（本地脱敏后上传）
-     node nereus-ship.mjs --url http://127.0.0.1:8090 --key <nereus_ingest_...> --auto --since 7d --redact
-     # 后台持续监听（每 5 秒增量流式推送新回合）
-     node nereus-ship.mjs --url http://127.0.0.1:8090 --key <nereus_ingest_...> --auto --redact --watch 5
-     ```
-   - 亦支持在 `~/.claude/settings.json` 配置 `Stop` Hook（`--hook`），每次回合结束自动在 100ms 内增量上报当前会话。
-3. **自研生产 Agent HTTP 流式上报与服务端直连导入**：
-   - 在线轨迹上报：`POST /api/ingest/agents`（支持 `format: "auto" | "claude-jsonl" | "codex-jsonl" | "gemini-json" | "openai-json" | "neutral"`、Gzip 请求体、游标幂等校验与即时规则扫描；工具调用携带 `trace_id` 即可自动与同库 `otel_traces` / `otel_logs` 关联）；
-   - 在线记忆库同步：`POST /api/ingest/agents/memories`；
-   - 服务端内网直连 Doris 批量导入：`node src/cli/import-transcripts.ts [--redact] [--rules] [--watch 5] <dir-or-file>...`、`node src/cli/capture-memories.ts`、`node src/cli/run-judges.ts`。
-- **全套测试与离线展示包生成**：
+- 手里有文件时，选择 **Upload files**。Claude Code 的父子会话建议一次选择项目目录。
+- 持续同步研发电脑时，选择 **Sync a workstation**。先发合成样例，再用 `--dry-run` 核对真实文件范围。记忆同步单独开启。
+- 接入线上服务时，选择 **Connect an app**。从可信后端发送完整会话，按 `serviceName`、`environment` 查找会话。已有的 OpenTelemetry 采集链路继续提供后端 spans 和日志。
+
+[接入指南](agent-import.md) 说明了凭据、命令、重试、冲突处理和升级步骤。旧公开浏览器密钥不能写入 Agent 数据。内网运维直连 Doris 的工具仍在 `server/src/cli/`，需要单独的数据库权限。
+
+## 测试与离线展示包生成
+
+以下命令需要隔离的测试库、已安装的 Playwright Chromium、Bash、curl 和 Python 3。生成的 `Nereus-imports.html` 展示接入流程，`Nereus.html` 展示轨迹分析。两者均内嵌合成数据的真实浏览器截图，离线打开即可翻页和放大。
 
 ```bash
 (cd server && npm run typecheck && PG_TEST=1 DORIS_TEST=1 node --test --test-concurrency=3 test/*.test.ts)
 (cd web && npm test && npm run build && export SHOTS="$PWD/test-results/trajectories" && \
-  node --test e2e/overview.e2e.ts && node e2e/walkthrough.ts)
+  node --test --test-concurrency=1 e2e/imports.e2e.ts e2e/overview.e2e.ts && \
+  node e2e/walkthrough.ts --imports && node e2e/walkthrough.ts)
 ```

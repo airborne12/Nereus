@@ -2,7 +2,6 @@ import { useCallback, useMemo, useState } from 'react';
 import type { Condition } from '../../lib/agents/table.ts';
 import * as api from '../../api/overview.ts';
 import { ExportDialog } from '../../components/agents/ExportDialog.tsx';
-import { ImportDialog } from '../../components/agents/ImportDialog.tsx';
 import { RangePicker } from '../../components/agents/RangePicker.tsx';
 import { SqlDialog } from '../../components/agents/SqlDialog.tsx';
 import { useRead } from '../../components/agents/useRead.ts';
@@ -12,6 +11,7 @@ import { type OverviewState, overviewUrl, parseOverview } from '../../lib/agents
 import { SESSIONS } from '../../lib/agents/pages.ts';
 import { defaultState, resolveRange, type TableRange } from '../../lib/agents/table.ts';
 import type { Go } from '../../Root.tsx';
+import { ImportMethods } from './ImportsPage.tsx';
 import { ReviewQueue } from './ReviewQueue.tsx';
 import { Runtime } from './Runtime.tsx';
 
@@ -21,7 +21,7 @@ const views: { view: OverviewState['view']; icon: IconName; label: string }[] = 
   { view: 'runtime', icon: 'chart', label: 'Runtime' },
 ];
 
-export function OverviewPage({ search, go, admin }: { search: string; go: Go; admin?: boolean }) {
+export function OverviewPage({ search, go }: { search: string; go: Go }) {
   const state = useMemo(() => parseOverview(search), [search]);
   const { view, sort, offset, selected, range, q, model, version, prompt } = state;
   const cohort = useMemo<api.CohortFilter>(() => ({ model, version, prompt }), [model, version, prompt]);
@@ -29,7 +29,7 @@ export function OverviewPage({ search, go, admin }: { search: string; go: Go; ad
   const learn = view === 'lessons' || view === 'training';
   const active = learn ? 'lessons' : view === 'runtime' ? 'runtime' : 'all';
   const [now, setNow] = useState(Date.now);
-  const [dialog, setDialog] = useState<'sql' | 'training' | 'import' | null>(null);
+  const [dialog, setDialog] = useState<'sql' | 'training' | null>(null);
   const { from, to } = resolveRange(range, now);
   const query = useCallback((signal: AbortSignal) => view === 'runtime'
     ? api.runtime(from, to, sort, signal, cohort)
@@ -70,7 +70,7 @@ export function OverviewPage({ search, go, admin }: { search: string; go: Go; ad
               </button>
             )}
             <RangePicker key={JSON.stringify(range)} range={range} onChange={setRange} />
-            <button type="button" className="btn" title="Import" aria-haspopup="dialog" onClick={() => setDialog('import')}><Icon name="upload" /><span>Import</span></button>
+            <button type="button" className="btn" title="Import" onClick={() => go('/agents/imports', { state: { from: window.location.pathname + search, label: 'Overview' } })}><Icon name="upload" /><span>Import</span></button>
             <button type="button" className="btn" aria-label="Refresh" title="Refresh" onClick={() => setNow(Date.now())}><Icon name="refresh" /></button>
             <button type="button" className="btn" disabled={!data} onClick={() => setDialog('sql')}><Icon name="code" />SQL</button>
           </div>
@@ -84,7 +84,24 @@ export function OverviewPage({ search, go, admin }: { search: string; go: Go; ad
       <div className="ov-body" key={active}>
         {error && <div className="error" role="alert">{error}</div>}
         {!data && !error && <p className="muted" role="status">Reading trajectories…</p>}
-        {queue && view !== 'runtime' && <>
+        {queue?.latest === null && <section className="imp-page ov-first" aria-label="Getting started">
+          <h2>Inspect your first agent run</h2>
+          <p>Follow a request through model replies and tool calls to see where it succeeded or went wrong.</p>
+          <ImportMethods change={(channel) => open('/agents/imports?source=' + channel)} />
+          <div className="ov-box ov-example">
+            <div>
+              <h3>Try a sample session</h3>
+              <p>Preview a delivery assistant’s tool call without sharing any of your own files.</p>
+            </div>
+            <ol>
+              <li><strong>Request</strong> When will order 1042 arrive?</li>
+              <li><strong>Tool call</strong> <code>lookup_order</code></li>
+              <li><strong>Response</strong> Your order is on the way and should arrive today.</li>
+            </ol>
+            <button className="btn primary" onClick={() => open('/agents/imports?sample=1')}>Preview sample <Icon name="chevron-right" /></button>
+          </div>
+        </section>}
+        {queue && queue.latest !== null && view !== 'runtime' && <>
           {(queue.cohorts.length > 1 || hasCohort) && (
             <section className="ov-box ov-cohorts" aria-label="Version and prompt cohorts">
               <header className="ov-section">
@@ -205,7 +222,7 @@ export function OverviewPage({ search, go, admin }: { search: string; go: Go; ad
       </div>
       {data && dialog === 'sql' && <SqlDialog statements={[...data.sql, ...(signals.data?.sql ?? [])]} onClose={() => setDialog(null)} />}
       {dialog === 'training' && <ExportDialog trainingOnly def={SESSIONS} state={exportState} now={now} onClose={() => setDialog(null)} />}
-      {dialog === 'import' && <ImportDialog admin={admin} go={go} onImported={() => setNow(Date.now())} onClose={() => setDialog(null)} />}
+
     </div>
   );
 }

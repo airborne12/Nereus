@@ -7,9 +7,8 @@
 //   GET /api/ingest-keys; POST {name}, DELETE /api/ingest-keys/<id>   (admins)
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type pg from 'pg';
+import type { IngestKeys } from '../control/ingest-keys.ts';
 import { readJson } from '../control/auth/http.ts';
-import { newToken, tokenHash } from '../control/auth/secrets.ts';
 import { AuthError, type User } from '../control/auth/store.ts';
 import type { Doris } from '../db/doris.ts';
 import type { SearchSpec } from '../semantics/search/build.ts';
@@ -19,64 +18,9 @@ import { parseTime } from '../semantics/search/build.ts';
 import { RateLimiter } from './limit.ts';
 import { sessionForTraceSql, sessionRowsSql, sessionsListSql } from './query.ts';
 
-export const INGEST_KEY_PREFIX = 'nereus_ingest';
+export { IngestKeys, INGEST_KEY_PREFIX } from '../control/ingest-keys.ts';
 // A full snapshot of a heavy page can be several MB; the SDK batches everything else under 1.5 MB.
 const MAX_INGEST_BODY = 10 * 1024 * 1024;
-
-const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null || v === undefined ? null : String(v));
-
-/** How long a key lookup is cached: a revoked key stops working within this time. */
-const KEY_CACHE_MS = 10_000;
-
-export class IngestKeys {
-  private db: pg.Pool;
-  private cache = new Map<string, { ok: boolean; until: number }>();
-  constructor(db: pg.Pool) {
-    this.db = db;
-  }
-
-  async list() {
-    const r = await this.db.query('SELECT k.*, u.name AS created_by_name FROM ingest_keys k LEFT JOIN users u ON u.id = k.created_by ORDER BY k.id DESC');
-    return r.rows.map((x) => ({ id: Number(x.id), name: x.name, prefix: x.prefix, createdBy: x.created_by_name ?? null,
-      createdAt: iso(x.created_at), lastUsedAt: iso(x.last_used_at), revoked: x.revoked_at !== null }));
-  }
-
-  /** Returns the key itself once; only its hash is kept. */
-  async create(userId: number, name: unknown) {
-    const clean = typeof name === 'string' ? name.trim() : '';
-    if (clean.length === 0 || clean.length > 100) throw new AuthError(400, 'name must have 1 to 100 characters');
-    const key = newToken(INGEST_KEY_PREFIX);
-    const r = await this.db.query('INSERT INTO ingest_keys (name, prefix, key_hash, created_by) VALUES ($1, $2, $3, $4) RETURNING id',
-      [clean, key.slice(0, INGEST_KEY_PREFIX.length + 5), tokenHash(key), userId]);
-    return { key, id: Number(r.rows[0].id) };
-  }
-
-  async revoke(id: number) {
-    const r = await this.db.query('UPDATE ingest_keys SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1', [id]);
-    if (r.rowCount === 0) throw new AuthError(404, 'no such ingestion key');
-    this.forget();
-  }
-
-  /** True for a live ingestion key (cached briefly); marks it used at most once a minute. */
-  async verify(token: string): Promise<boolean> {
-    if (!token.startsWith(`${INGEST_KEY_PREFIX}_`)) return false;
-    const now = Date.now();
-    const hit = this.cache.get(token);
-    if (hit && hit.until > now) return hit.ok;
-    const r = await this.db.query(`SELECT id, last_used_at IS NULL OR last_used_at < now() - interval '1 minute' AS stale
-      FROM ingest_keys WHERE key_hash = $1 AND revoked_at IS NULL`, [tokenHash(token)]);
-    const ok = Boolean(r.rows[0]);
-    if (this.cache.size > 10_000) this.cache.clear();
-    this.cache.set(token, { ok, until: now + KEY_CACHE_MS });
-    if (ok && r.rows[0].stale) await this.db.query('UPDATE ingest_keys SET last_used_at = now() WHERE id = $1', [r.rows[0].id]);
-    return ok;
-  }
-
-  /** Forget cached lookups (after a revoke in this process). */
-  forget(): void {
-    this.cache.clear();
-  }
-}
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -234,7 +178,13 @@ export function rumRoutes(o: { doris: Doris; keys: IngestKeys; source: Source; s
         return true;
       }
       if (path === '/api/ingest-keys' && req.method === 'POST') {
-        send(res, 201, await keys.create(user.id, (await readJson(req)).name));
+        const body = await readJson(req);
+        send(res, 201, await keys.create(user.id, body.name, body.target), { 'cache-control': 'no-store' });
+        return true;
+      }
+      if ((m = /^\/api\/ingest-keys\/(\d+)\/rotate$/.exec(path)) && req.method === 'POST') {
+        await readJson(req);
+        send(res, 200, await keys.rotateAgent(Number(m[1])), { 'cache-control': 'no-store' });
         return true;
       }
       if ((m = /^\/api\/ingest-keys\/(\d+)$/.exec(path)) && req.method === 'DELETE') {

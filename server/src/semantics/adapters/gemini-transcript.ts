@@ -74,7 +74,7 @@ export interface GeminiTranscriptResult extends TranscriptResult {
   runtime: 'gemini-cli' | 'openai-chat';
 }
 
-export function readGeminiOrChatTranscript(rawText: string): GeminiTranscriptResult {
+export function readGeminiOrChatTranscript(rawText: string, fallback = new Date().toISOString()): GeminiTranscriptResult {
   let root: Raw | null = null;
   let messages: unknown[] = [];
   let malformed = 0;
@@ -114,7 +114,7 @@ export function readGeminiOrChatTranscript(rawText: string): GeminiTranscriptRes
   const skipped: Record<string, number> = {};
   let promptHash: string | null = null;
   let idx = 0;
-  let lastTs = startedAt ?? new Date().toISOString();
+  let lastTs = startedAt ?? fallback;
 
   for (const item of messages) {
     const m = obj(item);

@@ -7,6 +7,8 @@ import { APPROVED, OUTCOME, reviewJoin, TASK_KEY } from './reviews.ts';
 
 const col = (name: string, expr: string, kind: ColumnKind, extra: Partial<PageColumn> = {}): PageColumn => ({ name, expr, kind, ...extra });
 
+export const SESSION_ENV = "CAST(s.config['environment'] AS STRING)";
+
 /** Tokens of the request a model call sent: its context size. */
 export const CTX_TOKENS = 'e.input_tokens + coalesce(e.cache_read_tokens, 0) + coalesce(e.cache_write_tokens, 0)';
 
@@ -47,6 +49,8 @@ export function sessionsPage(db: string): Page {
       col('prompt_hash', 's.prompt_hash', 'text'),
       col('cache_pct', 'round(100 * s.cache_read_tokens / nullif(s.input_tokens + coalesce(s.cache_read_tokens, 0) + coalesce(s.cache_write_tokens, 0), 0), 1)', 'number'),
       col('user_id', 's.user_id', 'text'),
+      col('service_name', 's.service_name', 'text'),
+      col('environment', SESSION_ENV, 'text'),
       col('runtime', 's.runtime', 'text'),
       col('runtime_version', 's.runtime_version', 'text'),
       col('input_tokens', 's.input_tokens', 'number'),

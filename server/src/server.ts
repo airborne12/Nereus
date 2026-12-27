@@ -39,7 +39,9 @@ import {
 } from './semantics/search/source.ts';
 import { Doris, configFromEnv } from './db/doris.ts';
 import { type AuthContext, authRoutes, authenticate } from './control/auth/http.ts';
-import { type IngestLimits, IngestKeys, rumRoutes } from './rum/http.ts';
+import { IngestKeys } from './control/ingest-keys.ts';
+import { type IngestLimits, rumRoutes } from './rum/http.ts';
+import { importChannel, importEnvironment, importSetup } from './api/agents/ingest-body.ts';
 import { agentIngestRoute } from './api/agents/ingest.ts';
 import { agentRoutes } from './api/agents/routes.ts';
 import { SHIPPER_MJS } from './semantics/ingest/shipper-script.ts';
@@ -209,6 +211,19 @@ export function createApp({ doris, db, auth, content, ingestKeys, ingestLimits, 
     if (await account.handleAccount(req, res, path, user)) return;
     if (await contentApi(req, res, url, user)) return;
     if (await rum.handle(req, res, url, user, () => searchSpec(url))) return;
+    if (path === '/api/agents/imports' && req.method === 'GET') {
+      const admin = user.role === 'admin';
+      const setup = importSetup(url.searchParams.get('setupId'));
+      const keyId = intParam(url, 'keyId');
+      if (keyId != null && !admin) return send(res, 403, { error: 'Only admins can filter by key.' });
+      if (keyId != null && (!Number.isSafeInteger(keyId) || keyId < 1)) throw new BadRequest('Invalid key ID.');
+      const [items, sources] = await Promise.all([
+        ingestKeys.imports.recent({ setup, admin, keyId, attention: url.searchParams.get('attention') === '1',
+          channel: importChannel(url.searchParams.get('channel')), environment: importEnvironment(url.searchParams.get('environment')) }),
+        admin && !setup ? ingestKeys.imports.sources() : undefined,
+      ]);
+      return send(res, 200, { items, sources }, { 'cache-control': 'no-store' });
+    }
     if (await agents.handle(req, res, url, user)) return;
     if (path === '/api/chart' && req.method === 'POST') {
       const b = await readJson(req);

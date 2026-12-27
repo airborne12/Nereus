@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,7 +40,7 @@ test('hosted /sdk/nereus-ship.mjs discovers Claude, Codex & Gemini transcripts +
     const authStore = new AuthStore(meta.pool);
     await authStore.setup('admin@ship.test', 'Ship Admin', 'shippass123');
     const ingestKeys = new IngestKeys(meta.pool);
-    const createdKey = await ingestKeys.create(1, 'ci-shipper');
+    const createdKey = await ingestKeys.create(1, 'ci-shipper', 'agents');
 
     const app = createApp({
       doris,
@@ -65,7 +65,9 @@ test('hosted /sdk/nereus-ship.mjs discovers Claude, Codex & Gemini transcripts +
     // 2. Populate synthetic home with Claude (main + subagent + memory), Codex (with test subversion + secret), and Gemini (chat + GEMINI.md)
     const claudeProj = join(fakeHome, '.claude', 'projects', '-Users-dev-repo');
     mkdirSync(join(claudeProj, 'memory'), { recursive: true });
-    writeFixture(claudeProj);
+    const main = writeFixture(claudeProj);
+    // The lower-level adapter fixture includes a deliberately malformed line.
+    writeFileSync(main, readFileSync(main, 'utf8').replace('not json\n', ''));
     writeFileSync(
       join(claudeProj, 'memory', 'always-utc.md'),
       '---\nname: always-utc\ndescription: Use UTC timestamps in clock fixtures\nmetadata:\n  type: feedback\n---\nAlways use UTC in clock tests with sk-live_secret_key_abcdef1234567890.\n',
@@ -102,9 +104,16 @@ test('hosted /sdk/nereus-ship.mjs discovers Claude, Codex & Gemini transcripts +
     writeFileSync(join(fakeHome, '.gemini', 'GEMINI.md'), '## Gemini Added Memories\n- Always run typecheck before pushing.\n', 'utf8');
 
     // 3. Execute first pass of nereus-ship.mjs
-    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, NEREUS_INGEST_KEY: createdKey.key };
+    const run = (...args: string[]) => execFileAsync(process.execPath, [shipperPath, '--url', baseUrl, ...args], { env });
+    assert.match((await run('--check')).stdout, /verified/);
+    const preview = await run('--source', 'codex', '--dry-run');
+    assert.match(preview.stdout, /1 candidate.+Masking on/);
+    assert.match(preview.stdout, /1 masked/);
+    assert.doesNotMatch(preview.stdout, /supersecret|nereus_agent_|gemini-ship/);
+    assert.equal((await doris.query(`SELECT session_id FROM ${db}.agent_sessions`)).length, 0);
     const firstRun = await execFileAsync(process.execPath, [
-      shipperPath, '--url', baseUrl, '--key', createdKey.key, '--auto', '--redact', '--owner', 'dev@laptop',
+      shipperPath, '--url', baseUrl, '--auto', '--memories', '--owner', 'dev@laptop',
     ], { env });
     assert.match(firstRun.stdout, /3 imported, 0 unchanged, 0 failed/);
 
@@ -125,9 +134,17 @@ test('hosted /sdk/nereus-ship.mjs discovers Claude, Codex & Gemini transcripts +
 
     // 5. Execute second pass: pre-flight /api/ingest/agents/check skips all 3 unchanged sessions
     const secondRun = await execFileAsync(process.execPath, [
-      shipperPath, '--url', baseUrl, '--key', createdKey.key, '--auto', '--redact', '--owner', 'dev@laptop',
+      shipperPath, '--url', baseUrl, '--auto', '--memories', '--owner', 'dev@laptop',
     ], { env });
     assert.match(secondRun.stdout, /0 imported, 3 unchanged, 0 failed/);
+    // A child-only edit must surface even if the parent was untouched.
+    const child = join(claudeProj, 'fx-main-0001', 'subagents', 'agent-a1b2c3.jsonl');
+    writeFileSync(child, readFileSync(child, 'utf8').replace('Found src/clock.py', 'Revised child answer'));
+    assert.match((await run('--source', 'claude', '--limit', '1')).stdout, /1 imported/);
+    const changed = await doris.query(`SELECT text FROM ${db}.agent_messages WHERE text = 'Revised child answer'`);
+    assert.equal(changed.length, 1);
+    await ingestKeys.revoke(createdKey.id);
+    await assert.rejects(run('--check'), /Agent key rejected/);
   } finally {
     await closeServer();
     await meta.drop();

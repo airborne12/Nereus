@@ -3,7 +3,6 @@ import * as api from '../../api/agents.ts';
 import { ColumnsMenu } from '../../components/agents/ColumnsMenu.tsx';
 import { DataTable, PAIR } from '../../components/agents/DataTable.tsx';
 import { ExportDialog } from '../../components/agents/ExportDialog.tsx';
-import { ImportDialog } from '../../components/agents/ImportDialog.tsx';
 import { SqlDialog } from '../../components/agents/SqlDialog.tsx';
 import { TableFilters } from '../../components/agents/TableFilters.tsx';
 import { memoryUrl, sourceOf } from '../../lib/agents/memories.ts';
@@ -20,15 +19,14 @@ export interface From { from: string; label: string; parent?: From | null }
 const here = (): string => window.location.pathname + window.location.search;
 
 /** A table page of the Agent trajectories area: Sessions, Steps, Messages or Risks. Its state lives in the address. */
-export function TablePage({ def, search, go, admin }: { def: PageDef; search: string; go: Go; admin?: boolean }) {
+export function TablePage({ def, search, go }: { def: PageDef; search: string; go: Go }) {
   const state = useMemo(() => parseTableState(search, def), [search, def]);
   // The columns shown do not change what is read.
   const key = useMemo(() => serializeTableState({ ...state, columns: null }, def), [state, def]);
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [dialog, setDialog] = useState<'sql' | 'export' | 'import' | null>(null);
-  const [reloadTick, setReloadTick] = useState(0);
+  const [dialog, setDialog] = useState<'sql' | 'export' | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const closeDialog = useCallback(() => setDialog(null), []);
 
@@ -45,7 +43,7 @@ export function TablePage({ def, search, go, admin }: { def: PageDef; search: st
       },
     );
     return () => ac.abort();
-  }, [def, key, reloadTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [def, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fresh = data?.key === key ? data : null;
   const change = (next: TableState) => go(`/agents/${def.name}${serializeTableState(next, def)}`, { replace: true });
@@ -99,7 +97,7 @@ export function TablePage({ def, search, go, admin }: { def: PageDef; search: st
             </button>
           )}
           {(def.name === 'sessions' || def.name === 'memories') && (
-            <button type="button" className="ag-import" aria-haspopup="dialog" onClick={() => setDialog('import')}>Import</button>
+            <button type="button" className="ag-import" onClick={() => go(def.name === 'memories' ? '/agents/imports?source=cli&memories=1' : '/agents/imports', { state: back })}>Import</button>
           )}
           <button type="button" aria-haspopup="dialog" disabled={!fresh} onClick={() => setDialog('export')}>Export</button>
           <ColumnsMenu def={def} shown={columns} onChange={(c) => change({ ...state, columns: c })} />
@@ -122,7 +120,7 @@ export function TablePage({ def, search, go, admin }: { def: PageDef; search: st
       </div>
       {dialog === 'sql' && <SqlDialog statements={data?.sql ?? []} onClose={closeDialog} />}
       {dialog === 'export' && fresh && <ExportDialog def={def} state={state} now={fresh.now} onClose={closeDialog} />}
-      {dialog === 'import' && <ImportDialog admin={admin} go={go} onImported={() => setReloadTick((n) => n + 1)} onClose={closeDialog} />}
+
     </div>
   );
 }

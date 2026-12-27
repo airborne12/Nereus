@@ -59,6 +59,24 @@ export class Doris {
     return rows as Row[];
   }
 
+  /** Explicit Doris DML transactions are connection-scoped. Row checks happen before COMMIT. */
+  async transaction(statements: { sql: string; expected?: number }[]): Promise<void> {
+    const conn = await this.pool.getConnection();
+    try {
+      await conn.query('BEGIN');
+      for (const { sql, expected } of statements) {
+        const [result] = await conn.query<mysql.ResultSetHeader>(sql);
+        if (expected != null && result.affectedRows !== expected) throw new Error('Incomplete import batch');
+      }
+      await conn.query('COMMIT');
+    } catch (e) {
+      try { await conn.query('ROLLBACK'); } catch { conn.destroy(); }
+      throw e;
+    } finally {
+      conn.release();
+    }
+  }
+
   async close(): Promise<void> {
     await this.pool.end();
   }

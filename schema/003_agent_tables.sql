@@ -325,3 +325,11 @@ PROPERTIES (
     "enable_unique_key_merge_on_write" = "true",
     "compression" = "zstd"
 );
+
+-- Stream Load batches go here first. The writer publishes all tables in one transaction.
+-- Keep these definitions in sync with the destination tables on future column upgrades.
+CREATE TABLE IF NOT EXISTS ${DB}.agent_import_sessions LIKE ${DB}.agent_sessions;
+CREATE TABLE IF NOT EXISTS ${DB}.agent_import_events LIKE ${DB}.agent_events;
+CREATE TABLE IF NOT EXISTS ${DB}.agent_import_messages LIKE ${DB}.agent_messages;
+CREATE TABLE IF NOT EXISTS ${DB}.agent_import_contexts LIKE ${DB}.agent_contexts;
+CREATE TABLE IF NOT EXISTS ${DB}.agent_import_prompts LIKE ${DB}.agent_prompts;

@@ -1,6 +1,8 @@
 // Exports of the agent pages (spec 8.4): a table as CSV, conversations or curated RFT training sets
 // in JSON lines, and paired DPO preference records. Doris picks the blocks; this module formats them.
 
+import { redactSecrets, redactValue } from './scrub.mjs';
+export { redactSecrets } from './scrub.mjs';
 import { CompileError } from '../search/compile.ts';
 import { sessionsPage } from './pages.ts';
 import { filterOf, type Statement, type TableRequest } from './query.ts';
@@ -25,47 +27,6 @@ export interface ExportOptions {
   includeThinking?: boolean;
   includeSubagents?: boolean;
   redact?: boolean;
-}
-
-const SECRET_PATTERNS: RegExp[] = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|nereus_[A-Za-z0-9_-]{16,})\b/g,
-  /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}\b/gi,
-  /\b((?:api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token)\s*[:=]\s*['"]?)([^\s'",;]{8,})/gi,
-];
-
-/** Masks common API keys, private keys and credential assignments in exported text. */
-export function redactSecrets(input: string): { text: string; count: number } {
-  if (!input) return { text: input, count: 0 };
-  let count = 0;
-  let out = input;
-  out = out.replace(SECRET_PATTERNS[0]!, () => { count += 1; return '[REDACTED_PRIVATE_KEY]'; });
-  out = out.replace(SECRET_PATTERNS[1]!, () => { count += 1; return '[REDACTED_SECRET]'; });
-  out = out.replace(SECRET_PATTERNS[2]!, (_m, prefix: string) => { count += 1; return `${prefix}[REDACTED_TOKEN]`; });
-  out = out.replace(SECRET_PATTERNS[3]!, (_m, prefix: string) => { count += 1; return `${prefix}[REDACTED]`; });
-  return { text: out, count };
-}
-
-function redactValue(val: unknown): { value: unknown; count: number } {
-  if (typeof val === 'string') {
-    const r = redactSecrets(val);
-    return { value: r.text, count: r.count };
-  }
-  if (Array.isArray(val)) {
-    let total = 0;
-    const list = val.map((item) => { const r = redactValue(item); total += r.count; return r.value; });
-    return { value: list, count: total };
-  }
-  if (val && typeof val === 'object') {
-    let total = 0;
-    const entries = Object.entries(val as Record<string, unknown>).map(([k, v]) => {
-      const r = redactValue(v);
-      total += r.count;
-      return [k, r.value];
-    });
-    return { value: Object.fromEntries(entries), count: total };
-  }
-  return { value: val, count: 0 };
 }
 
 /** The start of a value a spreadsheet would run as a formula. */

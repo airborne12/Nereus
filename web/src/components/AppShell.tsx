@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import type * as api from '../api.ts';
 import { Icon, type IconName } from './Icon.tsx';
 
-export type Page = 'agent-overview' | 'agent-sessions' | 'agent-steps' | 'agent-messages' | 'agent-risks' | 'agent-sequences' | 'agent-judges' | 'agent-memories'
+export type Page = 'agent-overview' | 'agent-imports' | 'agent-sessions' | 'agent-steps' | 'agent-messages' | 'agent-risks' | 'agent-sequences' | 'agent-judges' | 'agent-memories'
   | 'search' | 'saved' | 'chart' | 'alerts' | 'sessions' | 'service-map' | 'dashboards' | 'settings';
 
 /** The pages under Sessions in the Agent trajectories area. */
@@ -20,6 +20,7 @@ const AGENT_ITEMS: NavItem[] = [
   { page: 'agent-sequences', label: 'Sequences', icon: 'sequence' },
   { page: 'agent-judges', label: 'Judges', icon: 'judge' },
   { page: 'agent-memories', label: 'Memories', icon: 'memory' },
+  { page: 'agent-imports', label: 'Data sources', icon: 'upload' },
 ];
 
 const ITEMS: NavItem[] = [

@@ -19,7 +19,7 @@ const AGENTS = import.meta.env.MODE !== 'demo';
 const HOME: Page = AGENTS ? 'agent-overview' : 'search';
 
 export const PATHS: Record<Page, string> = {
-  'agent-overview': '/agents/overview',
+  'agent-overview': '/agents/overview', 'agent-imports': '/agents/imports',
   'agent-sessions': '/agents/sessions', 'agent-steps': '/agents/steps', 'agent-messages': '/agents/messages', 'agent-risks': '/agents/risks', 'agent-sequences': '/agents/sequences', 'agent-judges': '/agents/judges', 'agent-memories': '/agents/memories',
   search: '/search', saved: '/search/list', chart: '/chart', alerts: '/alerts', sessions: '/sessions',
   'service-map': '/service-map', dashboards: '/dashboards/list', settings: '/team',

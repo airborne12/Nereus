@@ -288,6 +288,7 @@ export function SessionPage({ id, search, go, admin }: { id: string; search: str
           {started !== null && ended !== null ? `${stamp(started)} to ${stamp(ended)} · ` : ''}{plural(num(m.turns), 'turn')} · {plural(num(m.steps), 'step')} · {plural(num(m.tool_calls), 'tool call')}
           {' · '}{duration(num(m.active_us))} active · {m.input_tokens == null || m.output_tokens == null ? 'token usage incomplete' :
             <>{tokens(num(m.input_tokens) + num(m.output_tokens))} tokens excluding cache · peak context {tokens(num(m.peak_ctx_tokens))}</>}
+          {m.service_name ? ` · ${text(m.service_name)}` : ''}{m.environment ? ` · ${text(m.environment)}` : ''}
           {m.model ? ` · ${text(m.model)}` : ''}{m.user_id ? ` · ${text(m.user_id)}` : ''}{exactness(tree) ? ` · ${exactness(tree)}` : ''}
         </p>
         {text(m.reason) && <div className="rv-summary">

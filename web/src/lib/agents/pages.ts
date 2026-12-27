@@ -67,6 +67,10 @@ export const SESSIONS: PageDef = {
     col('model', 'Model', 'enum', false),
     col('prompt_hash', 'Prompt hash', 'text', false),
     col('user_id', 'User', 'enum', false),
+    col('service_name', 'Service', 'enum', false),
+    col('environment', 'Environment', 'enum', false),
+    col('runtime', 'Runtime', 'enum', false),
+    col('runtime_version', 'Runtime version', 'enum', false),
   ],
 };
 

@@ -335,12 +335,12 @@ test('missing usage and empty ranges are distinct from measured zero', async () 
   assert.equal(await page.locator('.ov-hist button:enabled').count(), 0);
 });
 
-test('import dialog uploads and scrubs a Codex CLI transcript in browser, scans safety rules and issues CLI shipper keys', async () => {
+test('Data sources previews and scrubs a Codex CLI transcript, scans risks and opens the imported session', async () => {
   await page.goto(demo.url);
   await page.locator('.ov-row').first().waitFor();
   await button('Import').click();
-  const dialog = page.getByRole('dialog', { name: 'Import trajectories & memories' });
-  await dialog.waitFor();
+  await page.getByRole('heading', { name: 'Data sources' }).waitFor();
+  const panel = page.getByRole('region', { name: 'File import', exact: true });
 
   const codexSample = [
     JSON.stringify({ timestamp: new Date(now - 30_000).toISOString(), type: 'session_meta', payload: { id: 'codex-browser-import-01', cli_version: '0.118.0' } }),
@@ -351,28 +351,21 @@ test('import dialog uploads and scrubs a Codex CLI transcript in browser, scans 
     JSON.stringify({ timestamp: new Date(now - 25_000).toISOString(), type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Removed /tmp/old-cache.' }] } }),
   ].join('\n');
 
-  await dialog.locator('input[type="file"]').setInputFiles({
+  await panel.getByLabel('Transcript files').setInputFiles({
     name: 'rollout-2026-12-27T01-00-00-codex-browser-import-01.jsonl',
     mimeType: 'application/json',
     buffer: Buffer.from(codexSample, 'utf8'),
   });
-  await dialog.getByText('Ready to import (1 session tree)').waitFor();
-  await dialog.getByRole('button', { name: 'Import 1 session' }).click();
-
-  const imported = dialog.getByRole('region', { name: 'Imported sessions' });
-  await imported.waitFor();
-  assert.match(await imported.innerText(), /codex-cli/);
-  assert.match(await imported.innerText(), /Scrubbed 1/);
-  assert.match(await imported.innerText(), /2 risks/);
-
-  // Verify Local CLI & Live Watch tab issues a real ingestion key and injects it into nereus-ship.mjs commands
-  await dialog.getByRole('tab', { name: /Local CLI/ }).click();
-  await dialog.getByRole('button', { name: 'Generate ingestion key' }).click();
-  await dialog.getByText(/nereus_ingest_/).first().waitFor();
-
-  // Jump straight to the newly imported Codex session and confirm secret was scrubbed before reaching Doris
-  await dialog.getByRole('tab', { name: /Upload files/ }).click();
-  await imported.getByRole('button', { name: 'Open session →' }).click();
+  await panel.getByText('On device', { exact: true }).waitFor();
+  assert.match(await panel.innerText(), /1 masked/);
+  await panel.getByRole('button', { name: 'Check files' }).click();
+  await panel.getByText('Ready', { exact: true }).waitFor();
+  assert.match(await panel.innerText(), /codex-cli/);
+  assert.doesNotMatch(await panel.innerText(), /sk-demo_browser_secret/);
+  await panel.getByRole('button', { name: 'Import 1 session' }).click();
+  await panel.getByText('Imported', { exact: true }).waitFor();
+  assert.match(await panel.innerText(), /2 risks/);
+  await panel.getByRole('button', { name: 'Open session' }).click();
   await page.getByRole('heading', { name: /Clean temp cache/ }).waitFor();
   assert.equal(await page.getByText(/sk-demo_browser_secret/).count(), 0);
   await page.getByRole('button', { name: '2 safety risks' }).waitFor();

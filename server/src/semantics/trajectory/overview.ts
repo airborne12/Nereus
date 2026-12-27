@@ -49,6 +49,14 @@ export function cohortConditions(cohort: CohortFilter = {}, alias = 's'): string
   return conds;
 }
 
+export function latestSessionSql(db: string): Statement {
+  return {
+    title: 'Latest session across all time ranges',
+    sql: `SELECT session_id, last_event_at FROM ${db}.agent_sessions WHERE kind = 'main'
+ORDER BY last_event_at DESC, session_id LIMIT 1`,
+  };
+}
+
 export function overviewSql(
   db: string,
   from: string,

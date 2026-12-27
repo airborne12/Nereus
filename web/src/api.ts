@@ -303,9 +303,10 @@ export function sessionForTrace(traceId: string, range: Range, signal?: AbortSig
     `/api/rum/sessions/by-trace/${traceId}`, { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString() }, signal);
 }
 
-export interface IngestKey { id: number; name: string; prefix: string; createdBy: string | null; createdAt: string; lastUsedAt: string | null; revoked: boolean }
+export interface IngestKey { id: number; target: 'browser' | 'agents'; name: string; prefix: string; createdBy: string | null; createdAt: string; lastUsedAt: string | null; revoked: boolean }
 
 export const ingestKeys = {
+  rotate: (id: number) => send<{ id: number; key: string }>('POST', `/api/ingest-keys/${id}/rotate`, {}),
   list: () => get<{ keys: IngestKey[] }>('/api/ingest-keys', {}),
   create: (name: string) => send<{ key: string; id: number }>('POST', '/api/ingest-keys', { name }),
   revoke: (id: number) => send<{ ok: true }>('DELETE', `/api/ingest-keys/${id}`),

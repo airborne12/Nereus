@@ -23,9 +23,13 @@ after(async () => {
 
 const columns = async (table: string) => (await doris.query(`DESC ${db}.${table}`)).map((r) => String(r.Field));
 
-test('ten unique-key tables including memories and versioned task reviews', { skip: !enabled }, async () => {
+test('agent tables and matching private import staging tables', { skip: !enabled }, async () => {
   assert.deepEqual((await doris.query(`SHOW TABLES FROM ${db}`)).map((r) => String(Object.values(r)[0])).sort(),
-    ['agent_contexts', 'agent_events', 'agent_judges', 'agent_judgments', 'agent_memories', 'agent_messages', 'agent_prompts', 'agent_reviews', 'agent_risks', 'agent_sessions']);
+    ['agent_contexts', 'agent_events', 'agent_import_contexts', 'agent_import_events', 'agent_import_messages', 'agent_import_prompts',
+      'agent_import_sessions', 'agent_judges', 'agent_judgments', 'agent_memories', 'agent_messages', 'agent_prompts', 'agent_reviews', 'agent_risks', 'agent_sessions']);
+  for (const table of ['contexts', 'events', 'messages', 'prompts', 'sessions']) {
+    assert.deepEqual(await columns('agent_import_' + table), await columns('agent_' + table));
+  }
   assert.deepEqual(await columns('agent_reviews'), ['root_id', 'review_id', 'source_version', 'reviewed_at', 'reviewed_by',
     'outcome', 'task_key', 'evidence_session_id', 'evidence_seq', 'evidence_step', 'reason', 'lesson', 'training']);
   assert.deepEqual((await columns('agent_risks')), ['session_id', 'rule', 'first_seq', 'rule_version', 'rule_name', 'root_id', 'ts', 'turn', 'events', 'steps', 'what', 'why', 'found_at']);

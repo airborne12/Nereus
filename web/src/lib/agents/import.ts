@@ -1,4 +1,7 @@
-import type { IngestChildPayload } from '../../api/overview.ts';
+import { inspectTranscript } from '../../../../server/src/semantics/ingest/inspect.mjs';
+import { redactSecrets, redactTranscript, redactValue } from '../../../../server/src/semantics/trajectory/scrub.mjs';
+import type { IngestChildPayload } from '../../api/imports.ts';
+import { newId } from '../browser.ts';
 
 export interface QueuedBundle {
   key: string;
@@ -6,73 +9,107 @@ export interface QueuedBundle {
   bytes: number;
   raw: string;
   subagents: IngestChildPayload[];
+  masked: number;
+  problem?: string;
 }
 
-const CLIENT_SECRETS: [RegExp, string][] = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]'],
-  [/\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|nereus_[A-Za-z0-9_-]{16,})\b/g, '[REDACTED_SECRET]'],
-  [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}\b/gi, '$1[REDACTED_TOKEN]'],
-  [/\b((?:api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token)\s*[:=]\s*['"]?)([^\s'",;]{8,})/gi, '$1[REDACTED]'],
-];
+export const scrubSecretsInBrowser = redactTranscript;
+export const MAX_REQUEST = 32 * 1024 * 1024;
+export const MAX_SELECTION = 128 * 1024 * 1024;
+const path = (f: File) => f.webkitRelativePath || f.name;
+const stem = (s: string) => s.replace(/\.(?:jsonl|json)$/i, '');
+const child = (f: File) => /^agent-[\w-]+\.jsonl$/i.test(f.name) || path(f).includes('/subagents/');
+const meta = (f: File) => /\.meta\.json$/i.test(f.name);
+const transcript = (f: File) => /\.jsonl?$/i.test(f.name) && !meta(f);
 
-export function scrubSecretsInBrowser(input: string): { text: string; count: number } {
-  let count = 0;
-  let out = input;
-  for (const [re, rep] of CLIENT_SECRETS) {
-    out = out.replace(re, (...args) => {
-      count += 1;
-      if (rep.startsWith('$1')) return `${String(args[1])}${rep.slice(2)}`;
-      return rep;
-    });
+async function read(f: File): Promise<string> {
+  if (!f.size) throw new Error('Empty file. Choose a transcript with at least one message.');
+  if (f.size > MAX_REQUEST) throw new Error('Over 32 MiB. Use workstation sync with gzip or split this session.');
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer()).trim(); }
+  catch { throw new Error('Cannot read this file as UTF-8. Save it in UTF-8 and try again.'); }
+}
+
+function entry(f: File, problem?: string): QueuedBundle {
+  return { key: newId(), fileName: redactSecrets(f.name).text, bytes: f.size, raw: '', subagents: [], masked: 0, problem };
+}
+
+/** Pair by full relative path for folder uploads. Flat selections are unambiguous with one parent. */
+export async function bundleFiles(files: readonly File[], mask = true): Promise<QueuedBundle[]> {
+  if (files.length > 512 || files.reduce((n, f) => n + f.size, 0) > MAX_SELECTION) {
+    throw new Error('Select at most 512 files and 128 MiB at a time. Use workstation sync for larger folders.');
   }
-  return { text: out, count };
-}
-
-/** Pairs dropped `agent-*.jsonl` + `agent-*.meta.json` sub-agent files under a dropped main transcript when present. */
-export async function bundleFiles(files: readonly File[]): Promise<QueuedBundle[]> {
-  const entries = await Promise.all(files.map(async (f) => ({
-    name: f.name,
-    relPath: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name,
-    bytes: f.size,
-    text: await f.text(),
-  })));
-
-  const metaBySub = new Map<string, Record<string, unknown>>();
-  for (const e of entries) {
-    if (!e.name.endsWith('.meta.json')) continue;
+  const mains = files.filter((f) => transcript(f) && !child(f));
+  const children = files.filter((f) => transcript(f) && child(f));
+  const metadata = files.filter(meta);
+  const attached = new Map<File, File[]>();
+  const out: QueuedBundle[] = [];
+  for (const f of children) {
+    const parents = f.webkitRelativePath
+      ? mains.filter((m) => path(f).startsWith(stem(path(m)) + '/subagents/'))
+      : mains.filter((m) => !m.webkitRelativePath);
+    if (parents.length !== 1) {
+      out.push(entry(f, 'Cannot identify the parent session. Select its project folder or a single parent with its subagents.'));
+    } else {
+      const parent = parents[0]!;
+      attached.set(parent, [...(attached.get(parent) ?? []), f]);
+    }
+  }
+  for (const f of metadata) {
+    if (!children.some((c) => path(f) === stem(path(c)) + '.meta.json')) out.push(entry(f, 'Missing the matching subagent transcript.'));
+  }
+  for (const f of files) {
+    if (!transcript(f) && !meta(f)) out.push(entry(f, 'Unsupported file. Choose a JSON or JSONL transcript.'));
+  }
+  for (const main of mains) {
+    const item = entry(main);
+    const subs = attached.get(main) ?? [];
+    let parentId: unknown;
+    const load = async (file: File) => {
+      const raw = await read(file);
+      const info = inspectTranscript(raw);
+      if (file === main) parentId = info.id;
+      else if (info.sidechain && info.id && parentId && info.id !== parentId) {
+        throw new Error('A subagent belongs to another session. Choose the original project folder.');
+      }
+      if (!mask) return raw;
+      const result = redactTranscript(raw);
+      item.masked += result.count;
+      return result.text;
+    };
     try {
-      metaBySub.set(e.name.replace(/\.meta\.json$/, ''), JSON.parse(e.text) as Record<string, unknown>);
-    } catch { /* ignore invalid meta */ }
+      item.bytes += subs.reduce((n, f) => n + f.size, 0);
+      if (item.bytes > MAX_REQUEST) throw new Error('Session tree exceeds 32 MiB. Use workstation sync with gzip.');
+      item.raw = await load(main);
+      for (const f of subs) {
+        const id = stem(f.name);
+        const matches = metadata.filter((m) => path(m) === stem(path(f)) + '.meta.json');
+        if (item.subagents.some((s) => s.id === id) || matches.length > 1) throw new Error('Ambiguous subagent files. Choose the original project folder.');
+        if (redactSecrets(id).count) throw new Error('Remove secrets from the subagent filename.');
+        let info: Record<string, unknown> = {};
+        if (matches.length) {
+          item.bytes += matches[0]!.size;
+          if (item.bytes > MAX_REQUEST) throw new Error('Session tree exceeds 32 MiB. Use workstation sync with gzip.');
+          try {
+            const data = JSON.parse(await read(matches[0]!));
+            if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
+            info = data;
+          } catch { throw new Error(`Invalid ${id}.meta.json. Fix the metadata or omit this file.`); }
+        }
+        const fields = {
+          agentType: typeof info.agentType === 'string' ? info.agentType : undefined,
+          description: typeof info.description === 'string' ? info.description : undefined,
+          toolUseId: typeof info.toolUseId === 'string' ? info.toolUseId : undefined,
+        };
+        const masked = mask ? redactValue(fields) : { count: 0, value: fields };
+        item.masked += masked.count;
+        item.subagents.push({ id, ...masked.value, raw: await load(f) });
+      }
+    } catch (e) {
+      item.raw = '';
+      item.subagents = [];
+      item.problem = (e as Error).message;
+    }
+    out.push(item);
   }
-
-  const transcriptEntries = entries.filter((e) =>
-    e.name.endsWith('.jsonl') || (e.name.endsWith('.json') && !e.name.endsWith('.meta.json')));
-
-  const subEntries = transcriptEntries.filter((e) =>
-    /(?:^|\/)subagents\//.test(e.relPath) || /^agent-[A-Za-z0-9_-]+\.jsonl$/.test(e.name));
-  const mainEntries = transcriptEntries.filter((e) => !subEntries.includes(e));
-
-  if (mainEntries.length === 0) {
-    return subEntries.map((e) => ({ key: e.relPath, fileName: e.name, bytes: e.bytes, raw: e.text, subagents: [] }));
-  }
-
-  const attachAllToSingleMain = mainEntries.length === 1;
-  return mainEntries.map((main) => {
-    const stem = main.name.replace(/\.(jsonl|json)$/i, '');
-    const matchedSubs = subEntries.filter((sub) =>
-      attachAllToSingleMain || sub.relPath.includes(`${stem}/subagents/`));
-    const subagents: IngestChildPayload[] = matchedSubs.map((sub) => {
-      const id = sub.name.replace(/\.jsonl$/i, '');
-      const meta = metaBySub.get(id) ?? {};
-      return {
-        id,
-        ...(typeof meta.agentType === 'string' ? { agentType: meta.agentType } : {}),
-        ...(typeof meta.description === 'string' ? { description: meta.description } : {}),
-        ...(typeof meta.toolUseId === 'string' ? { toolUseId: meta.toolUseId } : {}),
-        raw: sub.text,
-      };
-    });
-    const totalBytes = main.bytes + matchedSubs.reduce((s, x) => s + x.bytes, 0);
-    return { key: main.relPath, fileName: main.name, bytes: totalBytes, raw: main.text, subagents };
-  });
+  return out;
 }

@@ -79,10 +79,13 @@ export function ReviewQueue({ queue, view, offset, query, current, signals, sign
         {sessions.length === 0 && <div className="ov-empty">
           <h3>{offset ? 'No more sessions' : !num(queue.counts.all) ? 'No sessions in this range' : 'No matches yet'}</h3>
           <p>{offset ? 'The results may have changed since you opened this page.'
-            : !num(queue.counts.all) ? 'Choose a wider time range or stream transcripts via POST /api/ingest/agents or import-transcripts --watch.'
+            : queue.latest ? 'Your latest session was active ' + when(queue.latest.last_event_at) + '. Widen the time range or open it directly.'
+            : !num(queue.counts.all) ? 'Choose a wider time range or clear the current filters.'
             : query ? 'No saved record matched “' + query + '”. Try a shorter phrase.'
             : learn ? 'Open a session and review a step to save a lesson, or use Dataset builder for auto-clean RFT/DPO exports.'
             : view === 'flags' ? 'Only scanned sessions can have rule matches.' : 'Try another filter or time range.'}</p>
+          {queue.latest && <button className="btn primary" onClick={() => open(sessionUrl(text(queue.latest!.session_id), null))}>
+            Open latest session</button>}
           {(view !== 'all' || offset > 0 || query) && <button className="btn" onClick={reset}>{query && learn ? 'Show all lessons' : 'Show all sessions'}</button>}
         </div>}
         {sessions.map((row) => {

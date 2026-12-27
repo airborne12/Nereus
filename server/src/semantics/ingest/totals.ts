@@ -28,10 +28,10 @@ export interface SessionRow {
   safety_risks: number | null; source: string; source_cursor: string | null;
 }
 
-export function totalsSql(db: string, ids: readonly string[]): string {
+export function totalsSql(db: string, ids: readonly string[], prefix: 'agent_' | 'agent_import_' = 'agent_'): string {
   if (ids.length === 0) throw new Error('totalsSql: no session ids');
   const inList = ids.map((id) => escape(id)).join(', ');
-  return `WITH ev AS (SELECT * FROM ${db}.agent_events WHERE session_id IN (${inList})),
+  return `WITH ev AS (SELECT * FROM ${db}.${prefix}events WHERE session_id IN (${inList})),
 t AS (
   SELECT session_id, max(turn) AS turns, sum(if(kind = 'llm_call', 1, 0)) AS steps,
     sum(if(kind = 'tool_call', 1, 0)) AS tool_calls, sum(if(kind = 'tool_call' AND status = 'error', 1, 0)) AS tool_errors,
@@ -48,13 +48,13 @@ t AS (
 ),
 fi AS (
   SELECT e.session_id, min_by(m.text, e.seq) AS first_input
-  FROM ev e JOIN ${db}.agent_messages m ON m.session_id = e.session_id AND m.msg_seq = e.msg_seq
+  FROM ev e JOIN ${db}.${prefix}messages m ON m.session_id = e.session_id AND m.msg_seq = e.msg_seq
   WHERE e.kind = 'user_input' GROUP BY e.session_id
 ),
 lo AS (
   SELECT session_id, max(msg_seq) AS last_msg_seq,
     max_by(text, if(msg_role = 'assistant' AND kind = 'text', msg_seq, NULL)) AS last_output
-  FROM ${db}.agent_messages WHERE session_id IN (${inList}) GROUP BY session_id
+  FROM ${db}.${prefix}messages WHERE session_id IN (${inList}) GROUP BY session_id
 )
 SELECT t.*, substr(fi.first_input, 1, ${TEXT_PREVIEW}) AS first_input, lo.last_msg_seq, substr(lo.last_output, 1, ${TEXT_PREVIEW}) AS last_output
 FROM t LEFT JOIN fi ON fi.session_id = t.session_id LEFT JOIN lo ON lo.session_id = t.session_id`;

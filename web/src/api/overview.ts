@@ -14,6 +14,7 @@ export interface CohortFilter {
 
 interface QueryResult { sql: Statement[]; elapsedMs: number }
 export interface Overview extends QueryResult {
+  latest?: Row | null;
   counts: Row;
   sessions: Row[];
   cohorts: Row[];
@@ -64,42 +65,3 @@ export const history = (id: string, signal: AbortSignal) =>
   get<QueryResult & { reviews: Row[] }>(`${sessionPath(id)}/reviews`, {}, signal);
 export const saveReview = (id: string, review: Review) =>
   send<{ review: Row }>('POST', `${sessionPath(id)}/reviews`, review);
-
-export interface IngestChildPayload {
-  id: string;
-  agentType?: string;
-  description?: string;
-  toolUseId?: string;
-  raw: string;
-}
-
-export interface IngestRequest {
-  format?: string;
-  sessionId?: string;
-  fileName?: string;
-  raw: string;
-  subagents?: IngestChildPayload[];
-  redact?: boolean;
-  runRules?: boolean;
-  force?: boolean;
-}
-
-export interface IngestResponse {
-  ok: boolean;
-  status: 'imported' | 'unchanged';
-  session: string;
-  format: string;
-  runtime?: string;
-  title?: string | null;
-  branches: number;
-  events: number;
-  messages: number;
-  risks?: number | null;
-  redactions?: number;
-}
-
-export const ingestTrajectory = (payload: IngestRequest) =>
-  send<IngestResponse>('POST', '/api/ingest/agents', payload);
-
-export const createIngestKey = (name: string) =>
-  send<{ id: number; name: string; key: string }>('POST', '/api/ingest-keys', { name });

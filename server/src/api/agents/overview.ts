@@ -6,7 +6,7 @@ import type { Doris, Row } from '../../db/doris.ts';
 import type { LeaseStore } from '../../db/leases.ts';
 import { CompileError } from '../../semantics/search/compile.ts';
 import { treeRisksSql } from '../../semantics/sequences/risks.ts';
-import { overviewSql, QUEUE_PAGE, signalSql } from '../../semantics/trajectory/overview.ts';
+import { latestSessionSql, overviewSql, QUEUE_PAGE, signalSql } from '../../semantics/trajectory/overview.ts';
 import { sessionId } from '../../semantics/trajectory/query.ts';
 import { historySql, parseReview, saveReviewSql } from '../../semantics/trajectory/reviews.ts';
 import { BUCKETS, runtimeSql, telemetrySql, TIMELINE_PAGE, timelineSql } from '../../semantics/trajectory/runtime.ts';
@@ -28,7 +28,15 @@ export async function overviewRoutes({ doris, db, send, reviewLease }: OverviewD
   if (req.method === 'GET' && url.pathname === '/api/agents/overview') {
     const sql = overviewSql(db, from, to, p.get('view') ?? 'all', offset(), p.get('q') ?? '', cohort);
     const { results: [counts, sessions, cohorts, pairs, memories], elapsedMs } = await run(doris, sql);
-    send(res, 200, { counts: counts![0], sessions, cohorts: cohorts ?? [], pairs: pairs ?? [], memories: memories ?? [], pageSize: QUEUE_PAGE, sql, elapsedMs });
+    // Only pay for a cross-range lookup on an empty, unfiltered queue. A recently
+    // backfilled old transcript is different from a brand new workspace.
+    const empty = !Number(counts![0]?.all) && (p.get('view') ?? 'all') === 'all'
+      && !offset() && !p.get('q') && !Object.values(cohort).some(Boolean);
+    const latest = empty ? await run(doris, [latestSessionSql(db)]) : null;
+    if (latest) sql.push(latestSessionSql(db));
+    send(res, 200, { counts: counts![0], sessions, cohorts: cohorts ?? [], pairs: pairs ?? [], memories: memories ?? [],
+      latest: latest ? latest.results[0]?.[0] ?? null : undefined,
+      pageSize: QUEUE_PAGE, sql, elapsedMs: elapsedMs + (latest?.elapsedMs ?? 0) });
     return true;
   }
   if (req.method === 'GET' && url.pathname === '/api/agents/runtime') {

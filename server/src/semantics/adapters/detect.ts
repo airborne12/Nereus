@@ -30,7 +30,7 @@ export function detectFormat(rawText: string, hint?: string | null): DetectedFor
   if (!trimmed) return 'claude-jsonl';
 
   // Single JSON object or array (Gemini CLI session-*.json, ChatML messages, or neutral tree)
-  if (trimmed.startsWith('[') || (trimmed.startsWith('{') && !trimmed.includes('\n{'))) {
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed) as Record<string, unknown> | unknown[];
       if (!Array.isArray(parsed) && parsed && typeof parsed === 'object') {
@@ -79,18 +79,18 @@ function extractClaudeSessionId(lines: readonly string[]): { sessionId: string |
   return { sessionId, isSubagent };
 }
 
-export function parseAnyTranscript(rawText: string, hint?: string | null): ParsedTranscript | { format: 'neutral'; branches: { session: SessionRecord; records: CaptureRecord[] }[] } {
+export function parseAnyTranscript(rawText: string, hint?: string | null, fallback?: string): ParsedTranscript | { format: 'neutral'; branches: { session: SessionRecord; records: CaptureRecord[] }[] } {
   const format = detectFormat(rawText, hint);
   if (format === 'neutral') {
     const parsed = JSON.parse(rawText) as { branches: { session: SessionRecord; records: CaptureRecord[] }[] };
     return { format: 'neutral', branches: Array.isArray(parsed.branches) ? parsed.branches : [] };
   }
   if (format === 'codex-jsonl') {
-    const res = readCodexTranscript(rawText.split('\n'));
+    const res = readCodexTranscript(rawText.split('\n'), fallback);
     return { ...res, format: 'codex-jsonl', runtime: 'codex-cli' };
   }
   if (format === 'gemini-json' || format === 'openai-json') {
-    const res = readGeminiOrChatTranscript(rawText);
+    const res = readGeminiOrChatTranscript(rawText, fallback);
     return {
       ...res,
       format: res.runtime === 'gemini-cli' ? 'gemini-json' : 'openai-json',
@@ -99,7 +99,7 @@ export function parseAnyTranscript(rawText: string, hint?: string | null): Parse
   }
   const lines = rawText.split('\n');
   const meta = extractClaudeSessionId(lines);
-  const res = readTranscript(lines);
+  const res = readTranscript(lines, fallback);
   return {
     ...res,
     format: 'claude-jsonl',

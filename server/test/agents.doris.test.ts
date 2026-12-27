@@ -62,6 +62,24 @@ test('import, re-import unchanged, forced re-import: same rows', { skip: !enable
   assert.deepEqual(await fingerprint(), before);
 });
 
+test('a broken Stream Load or incomplete staging batch leaves the published tree intact', { skip: !enabled }, async () => {
+  const before = await fingerprint();
+  for (const failure of ['network', 'missing']) {
+    const unreliable: Load = async (table, label, rows) => {
+      if (table !== 'agent_import_events') return load(table, label, rows);
+      if (failure === 'network') throw new Error('simulated network outage');
+      return load(table, label, rows.slice(1));
+    };
+    await assert.rejects(importFile(main, { doris, db, load: unreliable, force: true }),
+      failure === 'network' ? /simulated network outage/ : /Incomplete import batch/);
+    assert.deepEqual(await fingerprint(), before);
+    for (const table of ['sessions', 'events', 'contexts', 'messages', 'prompts']) {
+      const [r] = await doris.query(`SELECT count(*) AS n FROM ${db}.agent_import_${table}`);
+      assert.equal(Number(r!.n), 0, table);
+    }
+  }
+});
+
 test('the session tree and its totals', { skip: !enabled }, async () => {
   const rows = await doris.query(`SELECT session_id, root_id, parent_id, parent_seq, kind, turns, steps, tool_calls, tool_errors, subagents,
     compactions, last_seq, last_msg_seq, first_input, last_output, title FROM ${db}.agent_sessions ORDER BY kind`);

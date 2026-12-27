@@ -384,3 +384,126 @@ test('reviews bind a decision to evidence, pair attempts and gate training by th
   assert.match(autoClean.text, /\[REDACTED_SECRET\]/);
   assert.match(autoClean.text, /Checking live path/);
 });
+
+const ingestPath = '/api/ingest/agents';
+
+test('preview, retry, concurrent replacements and receive-time history for a past conversation', { skip: !enabled }, async () => {
+  const setupId = randomUUID();
+  const sessionId = 'sample-history-check';
+  const original = { sessionId, setupId, environment: 'staging', serviceName: 'payment', channel: 'http',
+    fileName: '/private/machine/document.json', cursor: 'client-constant', runRules: false,
+    messages: [{ role: 'user', content: 'where is my order? password=secret-test-123', timestamp: '2026-11-14T00:33:45Z' },
+      { role: 'assistant', content: 'Preparing to ship.' }] };
+  const validate = (payload: unknown) => post(ingestPath + '/validate', payload);
+  const history = () => get('/api/agents/imports?setupId=' + setupId + '&channel=http');
+  const preview = await validate(original);
+  assert.equal(preview.body.status, 'new');
+  assert.equal(preview.body.messages, 2);
+  assert.equal(preview.body.redactions, 1);
+  assert.doesNotMatch(JSON.stringify(preview.body), /secret-test-123/);
+  assert.equal((await doris.query(`SELECT session_id FROM ${db}.agent_sessions WHERE session_id='${sessionId}'`)).length, 0);
+  assert.deepEqual((await history()).body.items, []);
+  const first = await post(ingestPath, original);
+  assert.equal(first.body.status, 'imported');
+  assert.equal(first.body.revision, preview.body.revision);
+  assert.equal((await post(ingestPath, original)).body.status, 'unchanged');
+  const changed = { ...original, title: 'Changed on another machine' };
+  const conflict = await validate(changed);
+  assert.equal(conflict.body.status, 'conflict');
+  assert.equal(conflict.body.currentRevision, first.body.revision);
+  assert.equal((await post(ingestPath, changed)).status, 409, 'a reused cursor cannot hide a change');
+  assert.equal((await post(ingestPath, { ...changed, force: true })).status, 409);
+  const updated = { ...changed, force: true, expectedRevision: conflict.body.currentRevision };
+  const writes = await Promise.all([post(ingestPath, updated), post(ingestPath, { ...updated, title: 'Concurrent edit' })]);
+  assert.deepEqual(writes.map((w) => w.status).sort(), [200, 409]);
+  assert.equal((await post(ingestPath, { ...updated, title: 'Stale edit' })).status, 409);
+  const [row] = await doris.query(`SELECT service_name, config, first_input FROM ${db}.agent_sessions WHERE session_id='${sessionId}'`);
+  assert.equal(row!.service_name, 'payment');
+  assert.match(String(row!.config), /staging/);
+  assert.doesNotMatch(String(row!.first_input), /secret-test-123/);
+  const filtered = await get('/api/agents/sessions?from=2026-11-10T00:00:00Z&to=2026-11-19T00:00:00Z&f=environment:eq:staging&f=service_name:eq:payment');
+  assert.equal(filtered.status, 200);
+  assert.equal(filtered.body.total, 1);
+  assert.equal(filtered.body.rows[0].session_id, sessionId);
+  const log = await history();
+  assert.equal(log.body.items[0].reason, 'conflict');
+  assert.equal(log.body.items.filter((r: { status: string }) => r.status === 'imported').length, 2);
+  assert.doesNotMatch(log.text, /secret-test|private|machine|order|client-constant|document\.json|Preparing|Concurrent/);
+  assert.equal((await get('/api/agents/imports?setupId=' + setupId + '&channel=cli')).body.items.length, 0);
+  assert.equal((await get('/api/agents/imports?setupId=' + setupId + '&environment=development')).body.items.length, 0);
+  const failed = await get('/api/agents/imports?setupId=' + setupId + '&attention=1');
+  assert.ok(failed.body.items.length && failed.body.items.every((r: { reason: string }) => r.reason === 'conflict'));
+  assert.equal((await get('/api/agents/imports?setupId=invalid')).status, 400);
+});
+
+test('private Agent keys cannot read history, send browser events or replace other writers’ sessions', { skip: !enabled }, async () => {
+  const sendAs = async (token: string, path: string, body?: unknown) => {
+    const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST',
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: response.status, data: await response.json() };
+  };
+  const make = (name: string, target = 'agents') => post('/api/ingest-keys', { name, target });
+  const browserKey = (await make('web', 'browser')).body.key;
+  const backend = (await make('backend')).body;
+  const agentKey = backend.key;
+  const other = (await make('other')).body.key;
+  assert.equal((await sendAs(browserKey, ingestPath + '/verify', {})).status, 401);
+  assert.equal((await sendAs(agentKey, '/api/ingest/sessions', {})).status, 401);
+  assert.equal((await sendAs(agentKey, '/api/agents/imports')).status, 401);
+  assert.equal((await sendAs(readerKey, '/api/ingest-keys', { name: 'team', target: 'agents' })).status, 403);
+  assert.equal((await sendAs(agentKey, ingestPath + '/verify', {})).data.status, 'verified');
+  const byKey = () => get('/api/agents/imports?keyId=' + backend.id);
+  const verified = await byKey();
+  assert.equal(verified.body.sources.find((s: { name: string }) => s.name === 'backend').lastSessionAt, null);
+  assert.equal((await sendAs(readerKey, '/api/agents/imports?keyId=' + backend.id)).status, 403);
+  const history = await sendAs(readerKey, '/api/agents/imports');
+  assert.equal(history.status, 200);
+  assert.equal(history.data.sources, undefined);
+  assert.equal(history.data.items[0].keyId, undefined);
+  const payload = { sessionId: 'owned-by-agent', cursor: 'foo', messages: [{ role: 'user', content: 'Agent capture' }], runRules: false };
+  const initial = await sendAs(agentKey, ingestPath, payload);
+  assert.equal(initial.status, 200);
+  assert.equal((await sendAs(other, ingestPath, { ...payload, runRules: true })).status, 409);
+  const source = await byKey();
+  assert.ok(source.body.sources.find((s: { name: string }) => s.name === 'backend').lastSessionAt);
+  assert.equal(source.body.items[0].keyId, String(backend.id));
+  assert.doesNotMatch(source.text, /nereus_agent_|Agent capture/);
+  assert.equal((await sendAs(agentKey, ingestPath, { ...payload, runRules: 'false' })).status, 400);
+  const memories = ingestPath + '/memories';
+  const store = { scope: 'shared-project', agent: 'claude-code', files: [{ path: '/local/private/team.md', content: 'Delivery reminder' }] };
+  assert.equal((await sendAs(agentKey, memories, { stores: [store] })).data.written, 1);
+  const empty = { ...store, files: [] };
+  assert.equal((await sendAs(agentKey, memories, { stores: [empty] })).status, 400);
+  assert.equal((await sendAs(other, memories, { stores: [empty], confirmEmpty: true })).data.removed, 0);
+  assert.equal((await sendAs(agentKey, memories, { stores: [store, store] })).status, 400);
+  for (const token of [other, readerKey]) {
+    const altered = { ...payload, title: 'replacement', force: true, expectedRevision: initial.data.revision };
+    assert.equal((await sendAs(token, ingestPath, altered)).status, token === readerKey ? 403 : 409);
+    const preview = await sendAs(token, ingestPath + '/validate', altered);
+    assert.equal(preview.data.replaceable, false);
+    assert.equal(preview.data.currentRevision, null);
+    const result = await sendAs(token, ingestPath + '/check', { cursors: { [payload.sessionId]: 'foo' } });
+    if (token === readerKey) { assert.equal(result.status, 403); continue; }
+    assert.deepEqual(result.data.unchanged, []);
+    assert.deepEqual(result.data.revisions, {});
+  }
+  assert.equal((await sendAs(readerKey, ingestPath, { ...payload, sessionId: 'new-unapproved' })).status, 403);
+  assert.equal((await sendAs(readerKey, ingestPath + '/memories', { stores: [] })).status, 403);
+  const rotate = '/api/ingest-keys/' + backend.id + '/rotate';
+  assert.equal((await sendAs(readerKey, rotate, {})).status, 403);
+  const rotated = await post(rotate, {});
+  assert.equal(rotated.status, 200);
+  assert.equal((await sendAs(agentKey, ingestPath + '/verify', {})).status, 401);
+  assert.equal((await sendAs(rotated.body.key, memories, { stores: [store] })).data.unchanged, 1);
+  assert.equal((await sendAs(rotated.body.key, ingestPath, { ...payload, force: true, title: 'After rotation',
+    expectedRevision: initial.data.revision })).data.status, 'imported');
+  const cursors = Object.fromEntries(Array.from({ length: 2001 }, (_, i) => ['t-' + i, 'v']));
+  assert.equal((await post(ingestPath + '/check', { cursors })).status, 400);
+  assert.equal((await post(ingestPath, { raw: '{"some":"unknown"}' })).status, 400);
+  assert.equal((await post(ingestPath, { raw: 'foo' }, 'text/plain')).status, 415);
+  const bad = await fetch(base + ingestPath, { method: 'POST', headers: {
+    authorization: 'Bearer ' + rotated.body.key, 'content-encoding': 'gzip', 'content-type': 'application/json',
+  }, body: 'bad gzip' });
+  assert.equal(bad.status, 400);
+  assert.match(await bad.text(), /Invalid gzip/);
+});
