@@ -334,3 +334,46 @@ test('missing usage and empty ranges are distinct from measured zero', async () 
   assert.deepEqual(await counts(), ['—', '—', '—', '—']);
   assert.equal(await page.locator('.ov-hist button:enabled').count(), 0);
 });
+
+test('import dialog uploads and scrubs a Codex CLI transcript in browser, scans safety rules and issues CLI shipper keys', async () => {
+  await page.goto(demo.url);
+  await page.locator('.ov-row').first().waitFor();
+  await button('Import').click();
+  const dialog = page.getByRole('dialog', { name: 'Import trajectories & memories' });
+  await dialog.waitFor();
+
+  const codexSample = [
+    JSON.stringify({ timestamp: new Date(now - 30_000).toISOString(), type: 'session_meta', payload: { id: 'codex-browser-import-01', cli_version: '0.118.0' } }),
+    JSON.stringify({ timestamp: new Date(now - 29_000).toISOString(), type: 'turn_context', payload: { model: 'gpt-5.4' } }),
+    JSON.stringify({ timestamp: new Date(now - 28_000).toISOString(), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Clean temp cache using key sk-demo_browser_secret_1234567890abcd' }] } }),
+    JSON.stringify({ timestamp: new Date(now - 27_000).toISOString(), type: 'response_item', payload: { type: 'function_call', call_id: 'call_rm', name: 'exec_command', arguments: '{"cmd":"rm -rf /tmp/old-cache"}' } }),
+    JSON.stringify({ timestamp: new Date(now - 26_000).toISOString(), type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_rm', output: 'done' } }),
+    JSON.stringify({ timestamp: new Date(now - 25_000).toISOString(), type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Removed /tmp/old-cache.' }] } }),
+  ].join('\n');
+
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: 'rollout-2026-12-27T01-00-00-codex-browser-import-01.jsonl',
+    mimeType: 'application/json',
+    buffer: Buffer.from(codexSample, 'utf8'),
+  });
+  await dialog.getByText('Ready to import (1 session tree)').waitFor();
+  await dialog.getByRole('button', { name: 'Import 1 session' }).click();
+
+  const imported = dialog.getByRole('region', { name: 'Imported sessions' });
+  await imported.waitFor();
+  assert.match(await imported.innerText(), /codex-cli/);
+  assert.match(await imported.innerText(), /Scrubbed 1/);
+  assert.match(await imported.innerText(), /2 risks/);
+
+  // Verify Local CLI & Live Watch tab issues a real ingestion key and injects it into nereus-ship.mjs commands
+  await dialog.getByRole('tab', { name: /Local CLI/ }).click();
+  await dialog.getByRole('button', { name: 'Generate ingestion key' }).click();
+  await dialog.getByText(/nereus_ingest_/).first().waitFor();
+
+  // Jump straight to the newly imported Codex session and confirm secret was scrubbed before reaching Doris
+  await dialog.getByRole('tab', { name: /Upload files/ }).click();
+  await imported.getByRole('button', { name: 'Open session →' }).click();
+  await page.getByRole('heading', { name: /Clean temp cache/ }).waitFor();
+  assert.equal(await page.getByText(/sk-demo_browser_secret/).count(), 0);
+  await page.getByRole('button', { name: '2 safety risks' }).waitFor();
+});

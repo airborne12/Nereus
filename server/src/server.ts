@@ -42,6 +42,7 @@ import { type AuthContext, authRoutes, authenticate } from './control/auth/http.
 import { type IngestLimits, IngestKeys, rumRoutes } from './rum/http.ts';
 import { agentIngestRoute } from './api/agents/ingest.ts';
 import { agentRoutes } from './api/agents/routes.ts';
+import { SHIPPER_MJS } from './semantics/ingest/shipper-script.ts';
 import type { Load } from './semantics/ingest/writer.ts';
 import { Leases, type LeaseStore } from './db/leases.ts';
 import type { JudgeAccess } from './api/agents/judges.ts';
@@ -132,7 +133,7 @@ export function sourcesFor(db: string): Record<string, Source> {
 export function createApp({ doris, db, auth, content, ingestKeys, ingestLimits, fetchImpl, webDir, judges, reviewLease, agentLoad }: AppOptions): Server {
   const account = authRoutes(auth, send);
   const rum = rumRoutes({ doris, keys: ingestKeys, source: rumSource(db), send, limits: ingestLimits });
-  const agentIngest = agentIngestRoute({ doris, db, auth, keys: ingestKeys, send, load: agentLoad });
+  const agentIngest = agentIngestRoute({ doris, db, auth, keys: ingestKeys, send, load: agentLoad, leases: reviewLease });
   const contentApi = contentRoutes(content, send, fetchImpl);
   const agents = agentRoutes({ doris, db, send, judges, reviewLease });
   const sources = sourcesFor(db);
@@ -183,12 +184,22 @@ export function createApp({ doris, db, auth, content, ingestKeys, ingestLimits, 
       return send(res, 200, { ok: true });
     }
     if (!path.startsWith('/api/')) {
+      if (req.method === 'GET' && path === '/sdk/nereus-ship.mjs') {
+        const buf = Buffer.from(SHIPPER_MJS, 'utf8');
+        res.writeHead(200, {
+          'content-type': 'text/javascript; charset=utf-8',
+          'content-length': buf.length,
+          'cache-control': 'no-cache',
+        });
+        res.end(buf);
+        return;
+      }
       if (req.method !== 'GET' || !webDir) return send(res, 404, { error: 'not found' });
       return serveStatic(webDir, path, res);
     }
-    // Browser SDK and live agent trajectory ingestion: authorised by ingestion key (or API key on /api/ingest/agents).
+    // Browser SDK and live agent trajectory ingestion: authorised by ingestion key, API key or session login.
     if (path === '/api/ingest/sessions') return rum.ingest(req, res);
-    if (path === '/api/ingest/agents') return agentIngest(req, res);
+    if (path === '/api/ingest/agents' || path.startsWith('/api/ingest/agents/')) return agentIngest(req, res, path);
     if (path.startsWith('/api/auth/')) {
       if (await account.handlePublic(req, res, path)) return;
       return send(res, 404, { error: 'not found' });

@@ -359,3 +359,38 @@ button.ov-metric:hover, .ov-row:hover, .ov-call:hover, .ov-pair:hover, .ov-segme
   font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 5px; padding: 3px 8px;
 }
 .train-think { color: var(--text-2) !important; background: var(--bg); padding: 1px 4px; border-radius: 3px; }
+
+/* Trajectory & memory import workbench. */
+.imp-tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: 12px; padding-bottom: 8px; }
+.imp-tabs button {
+  font: inherit; font-size: 12.5px; font-weight: 500; padding: 5px 11px; border-radius: 6px;
+  border: 1px solid transparent; background: transparent; color: var(--text-2); cursor: pointer;
+}
+.imp-tabs button:hover { background: var(--bg); color: var(--text); }
+.imp-tabs button[aria-selected="true"] {
+  color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+.imp-panel { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.imp-panel p { margin: 0; }
+.imp-drop {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 16px 18px;
+  border: 1.5px dashed var(--border); border-radius: 8px; background: var(--bg); transition: border-color .15s, background .15s;
+}
+.imp-drop.is-drag { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+.imp-drop > div { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 200px; }
+.imp-queue { padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+.imp-queue ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; max-height: 150px; overflow: auto; }
+.imp-queue li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+.imp-results { padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+.imp-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+.imp-table th, .imp-table td { text-align: left; padding: 7px 8px; border-top: 1px solid var(--border); vertical-align: middle; }
+.imp-table thead th { border-top: 0; color: var(--text-2); font-weight: 500; }
+.imp-table td small { display: block; margin-top: 2px; }
+.imp-table td .ag-pill { margin-left: 6px; }
+.imp-keybar { gap: 12px; flex-wrap: wrap; }
+.imp-snippet { border: 1px solid var(--border); border-radius: 6px; padding: 9px 11px; background: var(--bg); }
+.imp-snippet pre {
+  margin: 7px 0 0; padding: 8px 10px; border-radius: 5px; background: var(--panel); border: 1px solid var(--border);
+  font: 11.5px/1.55 var(--mono); overflow-x: auto; white-space: pre;
+}

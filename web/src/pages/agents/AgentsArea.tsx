@@ -32,6 +32,6 @@ export function AgentsArea({ path, search, go, admin }: { path: string; search: 
   const memory = memoryPath(path);
   if (memory) return <MemoryPage key={path} memoryRef={memory} go={go} />;
   const def = [SESSIONS, STEPS, MESSAGES, RISKS, MEMORIES].find((page) => path === `/agents/${page.name}`);
-  if (!def) return <OverviewPage go={go} search={search} />;
-  return <TablePage key={def.name} def={def} search={search} go={go} />;
+  if (!def) return <OverviewPage go={go} search={search} admin={admin} />;
+  return <TablePage key={def.name} def={def} search={search} go={go} admin={admin} />;
 }

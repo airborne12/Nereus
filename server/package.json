@@ -10,6 +10,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
+    "ship": "node src/cli/ship-agents.ts",
     "demo:trajectories": "node demo/trajectories.ts",
     "test": "node --test test/*.test.ts",
     "test:doris": "DORIS_TEST=1 node --test test/*.doris.test.ts"

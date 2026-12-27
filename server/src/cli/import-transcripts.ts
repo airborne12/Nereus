@@ -1,52 +1,75 @@
-// Imports Claude Code transcripts into the agent tables.
+// Imports agent transcripts (Claude Code JSONL, OpenAI Codex CLI JSONL, Gemini CLI / OpenAI JSON)
+// directly into the Doris agent tables.
 //
-//   node src/cli/import-transcripts.ts [--force] <dir-or-file>...
+//   node src/cli/import-transcripts.ts [--force] [--watch [seconds]] <dir-or-file>...
 //
-// A directory is searched two levels deep for <session>.jsonl files; each session's sub-agents are
-// read from <session>/subagents/. Trees whose file metadata matches the stored cursor are skipped
-// unless --force is given. Doris is reached through DORIS_HOST, DORIS_PORT, DORIS_USER,
-// DORIS_PASSWORD, DORIS_DB and DORIS_BE_HTTP_URL.
+// A directory is searched up to four levels deep for <session>.jsonl or Gemini chat .json files;
+// Claude sub-agents are read from <session>/subagents/. Trees whose file metadata matches the
+// stored cursor are skipped unless --force is given.
 
-import { randomUUID } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { escape } from 'mysql2';
 import { Doris, configFromEnv } from '../db/doris.ts';
 import { streamLoad, streamLoadConfigFromEnv } from '../db/stream-load.ts';
-import { readTranscript, type TranscriptResult } from '../semantics/adapters/claude-transcript.ts';
+import type { TranscriptResult } from '../semantics/adapters/claude-transcript.ts';
+import { parseAnyTranscript } from '../semantics/adapters/detect.ts';
+import { runRulesOn } from '../semantics/ingest/rules-scan.ts';
 import type { Branch } from '../semantics/ingest/totals.ts';
 import { storeTree } from '../semantics/ingest/tree.ts';
 import type { Load } from '../semantics/ingest/writer.ts';
+import { redactSecrets } from '../semantics/trajectory/export.ts';
 import { sha256 } from '../semantics/trajectory/hash.ts';
 import type { Normalised, SessionRecord } from '../semantics/trajectory/model.ts';
 import { normalise } from '../semantics/trajectory/normalise.ts';
+import { sessionId } from '../semantics/trajectory/query.ts';
 
-export interface Tree { branches: Branch[]; normalised: Normalised[]; revision: string; skipped: Record<string, number>; malformed: number; unresolved: number }
+export interface Tree {
+  id: string;
+  runtime: string;
+  branches: Branch[];
+  normalised: Normalised[];
+  revision: string;
+  skipped: Record<string, number>;
+  malformed: number;
+  unresolved: number;
+}
+
 export interface ImportReport {
-  session: string; status: 'imported' | 'unchanged'; branches: number; events: number; messages: number;
-  skipped: Record<string, number>; malformed: number; unresolved: number;
+  session: string;
+  status: 'imported' | 'unchanged';
+  runtime?: string;
+  branches: number;
+  events: number;
+  messages: number;
+  risks?: number;
+  skipped: Record<string, number>;
+  malformed: number;
+  unresolved: number;
 }
 
 const isDir = (p: string) => stat(p).then((s) => s.isDirectory(), () => false);
+const isTranscriptFile = (n: string): boolean =>
+  n.endsWith('.jsonl') || (n.endsWith('.json') && !n.endsWith('.meta.json') && !n.startsWith('package'));
 
-export async function findTranscripts(paths: readonly string[], depth = 2): Promise<string[]> {
+export async function findTranscripts(paths: readonly string[], depth = 4): Promise<string[]> {
   const found: string[] = [];
   for (const p of paths) {
     if (!(await isDir(p))) {
-      if (p.endsWith('.jsonl')) found.push(p);
+      if (isTranscriptFile(basename(p))) found.push(p);
       continue;
     }
     const names = (await readdir(p)).sort();
-    found.push(...names.filter((n) => n.endsWith('.jsonl')).map((n) => join(p, n)));
+    found.push(...names.filter(isTranscriptFile).map((n) => join(p, n)));
     if (depth > 1) {
-      const dirs = names.filter((n) => n !== 'subagents').map((n) => join(p, n));
+      const dirs = names.filter((n) => n !== 'subagents' && n !== 'memory' && n !== 'node_modules').map((n) => join(p, n));
       for (const d of dirs) if (await isDir(d)) found.push(...(await findTranscripts([d], depth - 1)));
     }
   }
   return found;
 }
 
-const subagents = (file: string) => join(dirname(file), basename(file, '.jsonl'), 'subagents');
+const subagents = (file: string) => join(dirname(file), basename(file, extname(file)), 'subagents');
 const namesIn = (dir: string) => readdir(dir).catch((e: NodeJS.ErrnoException) => {
   if (e.code === 'ENOENT') return [] as string[];
   throw e;
@@ -66,36 +89,73 @@ export async function cursorOf(file: string): Promise<string> {
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
-function record(id: string, rootId: string, r: TranscriptResult, extra: Partial<SessionRecord>): SessionRecord {
-  return { type: 'session', id, rootId, parentId: null, spawnToolCallId: null, kind: 'main', title: r.title, agentName: null,
-    runtime: 'claude-code', runtimeVersion: r.runtimeVersion, startedAt: r.startedAt ?? new Date(0).toISOString(), ...extra };
+function resolveMainId(file: string, embeddedId: string | null): string {
+  const base = basename(file, extname(file));
+  if ((base.startsWith('rollout-') || base.startsWith('session-')) && embeddedId) {
+    const clean = embeddedId.trim().replace(/[^A-Za-z0-9_.:-]/g, '-');
+    if (clean) return sessionId(clean.slice(0, 128));
+  }
+  return sessionId(base.replace(/[^A-Za-z0-9_.:-]/g, '-').slice(0, 128));
 }
 
-export async function readTree(file: string): Promise<Tree> {
-  const id = basename(file, '.jsonl');
+function record(id: string, rootId: string, runtime: string, r: TranscriptResult, extra: Partial<SessionRecord>): SessionRecord {
+  return {
+    type: 'session', id, rootId, parentId: null, spawnToolCallId: null, kind: 'main',
+    title: r.title, agentName: null, runtime, runtimeVersion: r.runtimeVersion,
+    startedAt: r.startedAt ?? new Date(0).toISOString(), ...extra,
+  };
+}
+
+export async function readTree(file: string, opts: { redact?: boolean } = {}): Promise<Tree> {
   const sources: [string, string][] = [];
   const source = async (path: string, optional = false) => {
-    const content = await readFile(path, 'utf8').catch((e: NodeJS.ErrnoException) => {
+    let content = await readFile(path, 'utf8').catch((e: NodeJS.ErrnoException) => {
       if (optional && e.code === 'ENOENT') return '{}';
       throw e;
     });
+    if (opts.redact && content !== '{}') content = redactSecrets(content).text;
     sources.push([basename(path), sha256(content)]);
     return content;
   };
-  const main = readTranscript((await source(file)).split('\n'));
-  const read: { result: TranscriptResult; record: SessionRecord }[] = [{ result: main, record: record(id, id, main, {}) }];
+  const rawMain = await source(file);
+  const parsed = parseAnyTranscript(rawMain);
+  if (parsed.format === 'neutral') {
+    const mainEntry = parsed.branches.find((b) => b.session.kind === 'main') ?? parsed.branches[0];
+    if (!mainEntry) throw new Error(`neutral transcript ${file} contains no branches`);
+    const id = sessionId(mainEntry.session.id);
+    const norm = parsed.branches.map((b) => normalise({ ...b.session, id: sessionId(b.session.id), rootId: id }, b.records));
+    const branches = norm.map((n): Branch => {
+      const spawn = n.session.spawnToolCallId;
+      const parent = spawn ? norm.find((p) => p.toolCallSeqs.has(spawn)) : undefined;
+      if (n.session.kind === 'main') return { record: n.session, parentSeq: null };
+      return { record: { ...n.session, parentId: parent?.session.id ?? id }, parentSeq: parent && spawn ? parent.toolCallSeqs.get(spawn)! : null };
+    });
+    return {
+      id, runtime: mainEntry.session.runtime, branches, revision: sha256(JSON.stringify(sources)),
+      normalised: norm.map((n, i) => ({ ...n, session: branches[i]!.record })), skipped: {}, malformed: 0, unresolved: 0,
+    };
+  }
+
+  const id = resolveMainId(file, parsed.sessionId);
+  const read: { result: TranscriptResult; record: SessionRecord }[] = [
+    { result: parsed, record: record(id, id, parsed.runtime, parsed, {}) },
+  ];
   const subDir = subagents(file);
   const subFiles = (await namesIn(subDir)).filter((n) => n.endsWith('.jsonl')).sort();
   for (const f of subFiles) {
     const meta = JSON.parse(await source(join(subDir, f.replace(/\.jsonl$/, '.meta.json')), true)) as Record<string, unknown>;
-    const result = readTranscript((await source(join(subDir, f))).split('\n'));
-    read.push({ result, record: record(basename(f, '.jsonl'), id, result, {
-      kind: 'subagent', parentId: id, spawnToolCallId: str(meta.toolUseId), agentName: str(meta.agentType),
-      title: str(meta.description) ?? result.title, startedAt: result.startedAt ?? main.startedAt ?? new Date(0).toISOString(),
-    }) });
+    const subParsed = parseAnyTranscript(await source(join(subDir, f)));
+    if (subParsed.format === 'neutral') continue;
+    read.push({
+      result: subParsed,
+      record: record(basename(f, '.jsonl'), id, parsed.runtime, subParsed, {
+        kind: 'subagent', parentId: id, spawnToolCallId: str(meta.toolUseId), agentName: str(meta.agentType),
+        title: str(meta.description) ?? subParsed.title,
+        startedAt: subParsed.startedAt ?? parsed.startedAt ?? new Date(0).toISOString(),
+      }),
+    });
   }
   const normalised = read.map((x) => normalise(x.record, x.result.records));
-  // A branch's parent is the branch that issued the tool call that spawned it; failing that, the main session.
   const branches = normalised.map((n): Branch => {
     const spawn = n.session.spawnToolCallId;
     const parent = spawn ? normalised.find((p) => p.toolCallSeqs.has(spawn)) : undefined;
@@ -104,26 +164,44 @@ export async function readTree(file: string): Promise<Tree> {
   });
   const skipped: Record<string, number> = {};
   for (const x of read) for (const [k, v] of Object.entries(x.result.skipped)) skipped[k] = (skipped[k] ?? 0) + v;
-  return { branches, revision: sha256(JSON.stringify(sources)), normalised: normalised.map((n, i) => ({ ...n, session: branches[i]!.record })), skipped,
-    malformed: read.reduce((a, x) => a + x.result.malformed, 0), unresolved: read.reduce((a, x) => a + x.result.unresolved, 0) };
+  return {
+    id, runtime: parsed.runtime, branches, revision: sha256(JSON.stringify(sources)),
+    normalised: normalised.map((n, i) => ({ ...n, session: branches[i]!.record })), skipped,
+    malformed: read.reduce((a, x) => a + x.result.malformed, 0),
+    unresolved: read.reduce((a, x) => a + x.result.unresolved, 0),
+  };
 }
 
-export async function importFile(file: string, deps: { doris: Doris; db: string; load: Load; force?: boolean }): Promise<ImportReport> {
-  const id = basename(file, '.jsonl');
+export async function importFile(
+  file: string,
+  deps: { doris: Doris; db: string; load: Load; force?: boolean; redact?: boolean; runRules?: boolean },
+): Promise<ImportReport> {
   const cursor = await cursorOf(file);
-  if (!deps.force) {
-    const [row] = await deps.doris.query(`SELECT source_cursor FROM ${deps.db}.agent_sessions WHERE session_id = ${escape(id)}`);
+  const baseName = basename(file, extname(file));
+  const needsParseForId = baseName.startsWith('rollout-') || baseName.startsWith('session-');
+  const quickId = needsParseForId ? null : sessionId(baseName.replace(/[^A-Za-z0-9_.:-]/g, '-').slice(0, 128));
+  if (!deps.force && quickId) {
+    const [row] = await deps.doris.query(`SELECT source_cursor FROM ${deps.db}.agent_sessions WHERE session_id = ${escape(quickId)}`);
     const saved = String(row?.source_cursor ?? '');
     const storedMetadata = /^v2:[a-f0-9]{64}:(.*)$/.exec(saved)?.[1];
     if (storedMetadata === cursor) {
-      return { session: id, status: 'unchanged', branches: 0, events: 0, messages: 0, skipped: {}, malformed: 0, unresolved: 0 };
+      return { session: quickId, status: 'unchanged', branches: 0, events: 0, messages: 0, skipped: {}, malformed: 0, unresolved: 0 };
     }
   }
-  const tree = await readTree(file);
+  const tree = await readTree(file, { redact: deps.redact });
+  if (!deps.force && !quickId) {
+    const [row] = await deps.doris.query(`SELECT source_cursor FROM ${deps.db}.agent_sessions WHERE session_id = ${escape(tree.id)}`);
+    const saved = String(row?.source_cursor ?? '');
+    const storedMetadata = /^v2:[a-f0-9]{64}:(.*)$/.exec(saved)?.[1];
+    if (storedMetadata === cursor) {
+      return { session: tree.id, status: 'unchanged', runtime: tree.runtime, branches: 0, events: 0, messages: 0, skipped: {}, malformed: 0, unresolved: 0 };
+    }
+  }
   if (await cursorOf(file) !== cursor) throw new Error('transcripts changed while reading this tree, retry the import');
-  const stored = await storeTree(deps, id, tree.branches, tree.normalised, `v2:${tree.revision}:${cursor}`);
+  const stored = await storeTree(deps, tree.id, tree.branches, tree.normalised, `v2:${tree.revision}:${cursor}`);
+  const risks = deps.runRules ? await runRulesOn(deps, tree.id) : undefined;
   return {
-    session: id, status: 'imported', ...stored,
+    session: tree.id, status: 'imported', runtime: tree.runtime, ...stored, ...(risks !== undefined ? { risks } : {}),
     skipped: tree.skipped, malformed: tree.malformed, unresolved: tree.unresolved,
   };
 }
@@ -131,7 +209,8 @@ export async function importFile(file: string, deps: { doris: Doris; db: string;
 function line(r: ImportReport): string {
   if (r.status === 'unchanged') return `${r.session}: unchanged`;
   const skipped = Object.entries(r.skipped).map(([k, v]) => `${k} ${v}`).join(', ');
-  return `${r.session}: ${r.branches} branch(es), ${r.events} events, ${r.messages} messages`
+  return `${r.session} [${r.runtime ?? 'agent'}]: ${r.branches} branch(es), ${r.events} events, ${r.messages} messages`
+    + `${r.risks !== undefined ? `, ${r.risks} risk(s)` : ''}`
     + `${skipped ? `; skipped rows: ${skipped}` : ''}${r.malformed ? `; malformed lines: ${r.malformed}` : ''}`
     + `${r.unresolved ? `; unresolved context messages: ${r.unresolved}` : ''}`;
 }
@@ -139,11 +218,14 @@ function line(r: ImportReport): string {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const force = args.includes('--force');
+  const redact = args.includes('--redact');
+  const runRules = args.includes('--rules');
   const watchIdx = args.indexOf('--watch');
   const watchSec = watchIdx >= 0 ? (args[watchIdx + 1] && /^\d+$/.test(args[watchIdx + 1]!) ? Number(args[watchIdx + 1]) : 5) : 0;
-  const paths = args.filter((a, i) => a !== '--force' && a !== '--watch' && !(watchIdx >= 0 && i === watchIdx + 1 && /^\d+$/.test(a)));
+  const flags = new Set(['--force', '--redact', '--rules', '--watch']);
+  const paths = args.filter((a, i) => !flags.has(a) && !(watchIdx >= 0 && i === watchIdx + 1 && /^\d+$/.test(a)));
   if (paths.length === 0) {
-    console.error('usage: node src/cli/import-transcripts.ts [--force] [--watch [seconds]] <dir-or-file>...');
+    console.error('usage: node src/cli/import-transcripts.ts [--force] [--redact] [--rules] [--watch [seconds]] <dir-or-file>...');
     process.exit(2);
   }
   const doris = new Doris(configFromEnv());
@@ -160,7 +242,7 @@ if (import.meta.main) {
     for (const file of await findTranscripts(paths)) {
       if (stopped) break;
       try {
-        const rep = await importFile(file, { doris, db, load, force: force && firstPass });
+        const rep = await importFile(file, { doris, db, load, force: force && firstPass, redact, runRules });
         if (!watchSec || rep.status === 'imported') console.log(line(rep));
       } catch (e) {
         failed += 1;

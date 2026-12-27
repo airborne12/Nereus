@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import type { Condition } from '../../lib/agents/table.ts';
 import * as api from '../../api/overview.ts';
 import { ExportDialog } from '../../components/agents/ExportDialog.tsx';
+import { ImportDialog } from '../../components/agents/ImportDialog.tsx';
 import { RangePicker } from '../../components/agents/RangePicker.tsx';
 import { SqlDialog } from '../../components/agents/SqlDialog.tsx';
 import { useRead } from '../../components/agents/useRead.ts';
@@ -20,7 +21,7 @@ const views: { view: OverviewState['view']; icon: IconName; label: string }[] = 
   { view: 'runtime', icon: 'chart', label: 'Runtime' },
 ];
 
-export function OverviewPage({ search, go }: { search: string; go: Go }) {
+export function OverviewPage({ search, go, admin }: { search: string; go: Go; admin?: boolean }) {
   const state = useMemo(() => parseOverview(search), [search]);
   const { view, sort, offset, selected, range, q, model, version, prompt } = state;
   const cohort = useMemo<api.CohortFilter>(() => ({ model, version, prompt }), [model, version, prompt]);
@@ -28,7 +29,7 @@ export function OverviewPage({ search, go }: { search: string; go: Go }) {
   const learn = view === 'lessons' || view === 'training';
   const active = learn ? 'lessons' : view === 'runtime' ? 'runtime' : 'all';
   const [now, setNow] = useState(Date.now);
-  const [dialog, setDialog] = useState<'sql' | 'training' | null>(null);
+  const [dialog, setDialog] = useState<'sql' | 'training' | 'import' | null>(null);
   const { from, to } = resolveRange(range, now);
   const query = useCallback((signal: AbortSignal) => view === 'runtime'
     ? api.runtime(from, to, sort, signal, cohort)
@@ -69,6 +70,7 @@ export function OverviewPage({ search, go }: { search: string; go: Go }) {
               </button>
             )}
             <RangePicker key={JSON.stringify(range)} range={range} onChange={setRange} />
+            <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setDialog('import')}><Icon name="upload" />Import</button>
             <button type="button" className="btn" aria-label="Refresh" title="Refresh" onClick={() => setNow(Date.now())}><Icon name="refresh" /></button>
             <button type="button" className="btn" disabled={!data} onClick={() => setDialog('sql')}><Icon name="code" />SQL</button>
           </div>
@@ -203,6 +205,7 @@ export function OverviewPage({ search, go }: { search: string; go: Go }) {
       </div>
       {data && dialog === 'sql' && <SqlDialog statements={[...data.sql, ...(signals.data?.sql ?? [])]} onClose={() => setDialog(null)} />}
       {dialog === 'training' && <ExportDialog trainingOnly def={SESSIONS} state={exportState} now={now} onClose={() => setDialog(null)} />}
+      {dialog === 'import' && <ImportDialog admin={admin} go={go} onImported={() => setNow(Date.now())} onClose={() => setDialog(null)} />}
     </div>
   );
 }

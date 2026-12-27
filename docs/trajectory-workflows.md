@@ -60,13 +60,29 @@ DORIS_HOST=127.0.0.1 DORIS_PORT=9030 DORIS_BE_HTTP_URL=http://127.0.0.1:8040 \
 
 ---
 
-## 生产接入与回归验证
+## 生产接入与三种导入方式
 
-- **Schema 升级**：运行 `schema/apply.sh` 创建包含 `agent_memories`、`agent_reviews` 及 `agent_sessions.prompt_hash` 索引在内的 10 张轨迹表。
-- **准实时 / 在线采集**：
-  - 本地或容器挂载目录持续采集：`node src/cli/import-transcripts.ts --watch 5 ~/.claude/projects`
-  - HTTP 在线流式推送：`POST /api/ingest/agents`（携带 `Authorization: Bearer <nereus_ingest_... 或 API Key>`，支持 `format: "claude-jsonl"` 或 `format: "neutral"`）
-  - 记忆与判定增量任务：`node src/cli/capture-memories.ts`、`node src/cli/run-rules.ts`、`node src/cli/run-judges.ts`（支持 `ANTHROPIC_API_KEY` 与 `GEMINI_API_KEY`）。
+Nereus 提供覆盖**临时演示、研发机持续采集、自研生产 Agent 在线上报**的完整三层导入体系（无需向开发机暴露内网 Doris 或 PostgreSQL 端口）：
+
+1. **Web 端一键拖拽导入（`Overview / Sessions → Import`）**：
+   - 支持直接在浏览器拖入或选择 `.jsonl` / `.json` 文件（同时选入 `agent-*.jsonl` 与 `.meta.json` 会自动组装主会话与子代理树）；
+   - 自动识别 **Claude Code**（`.jsonl`）、**OpenAI Codex CLI**（`rollout-*.jsonl`）、**Gemini CLI**（`session-*.json`）、**OpenAI / ChatML** 对话与 **Nereus Neutral** 格式；
+   - 默认在浏览器本地先完成 API Key / Token / 私钥脱敏（`Scrub secrets in browser before upload`），入库后即时触发安全序列规则扫描并支持一键打开该会话。
+2. **零依赖远程同步 CLI 工具（`nereus-ship.mjs`，无需克隆仓库或安装 npm 包）**：
+   - 服务端直接托管于 `GET /sdk/nereus-ship.mjs`（仓库内亦可通过 `npm --prefix server run ship -- ...` 调用）；
+   - 自动发现本机 `~/.claude/projects`、`~/.codex/sessions`、`~/.gemini` 轨迹与 `MEMORY.md` / `GEMINI.md` 记忆文件，先通过 `/api/ingest/agents/check` 批量比对游标跳过未变更历史会话，再经 Gzip 压缩增量上传：
+     ```bash
+     curl -fsSL http://127.0.0.1:8090/sdk/nereus-ship.mjs -o nereus-ship.mjs
+     # 单次同步最近 7 天会话与记忆（本地脱敏后上传）
+     node nereus-ship.mjs --url http://127.0.0.1:8090 --key <nereus_ingest_...> --auto --since 7d --redact
+     # 后台持续监听（每 5 秒增量流式推送新回合）
+     node nereus-ship.mjs --url http://127.0.0.1:8090 --key <nereus_ingest_...> --auto --redact --watch 5
+     ```
+   - 亦支持在 `~/.claude/settings.json` 配置 `Stop` Hook（`--hook`），每次回合结束自动在 100ms 内增量上报当前会话。
+3. **自研生产 Agent HTTP 流式上报与服务端直连导入**：
+   - 在线轨迹上报：`POST /api/ingest/agents`（支持 `format: "auto" | "claude-jsonl" | "codex-jsonl" | "gemini-json" | "openai-json" | "neutral"`、Gzip 请求体、游标幂等校验与即时规则扫描；工具调用携带 `trace_id` 即可自动与同库 `otel_traces` / `otel_logs` 关联）；
+   - 在线记忆库同步：`POST /api/ingest/agents/memories`；
+   - 服务端内网直连 Doris 批量导入：`node src/cli/import-transcripts.ts [--redact] [--rules] [--watch 5] <dir-or-file>...`、`node src/cli/capture-memories.ts`、`node src/cli/run-judges.ts`。
 - **全套测试与离线展示包生成**：
 
 ```bash
