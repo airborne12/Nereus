@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api.ts';
+import { seriesColor } from '../lib/colors.ts';
 import { dorisTimeToMs } from '../lib/state.ts';
 
 /** Label of one series: "count", "p99(duration)". */
@@ -64,7 +65,7 @@ export function toLines(def: api.ChartDef, rows: Record<string, unknown>[]): Lin
   return [...byKey.values()]
     .sort((a, b) => (totals.get(b.name) ?? 0) - (totals.get(a.name) ?? 0))
     .slice(0, MAX_LINES)
-    .map((l, i) => ({ ...l, color: `var(--series-${(i % 8) + 1})`, points: l.points.sort((a, b) => a[0] - b[0]) }));
+    .map((l, i) => ({ ...l, color: seriesColor(l.name, i), points: l.points.sort((a, b) => a[0] - b[0]) }));
 }
 
 function niceMax(v: number): number {

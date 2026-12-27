@@ -13,7 +13,7 @@ function Sparkline({ values }: { values: number[] }) {
   const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${h - (v / max) * (h - 2) - 1}`).join(' ');
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="spark" aria-hidden="true">
-      <polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth="1.5" />
+      <polyline points={pts} fill="none" stroke="var(--color-series-1)" strokeWidth="1.5" />
     </svg>
   );
 }

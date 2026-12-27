@@ -63,7 +63,7 @@ export function ServiceMapPage({ go }: { go: (url: string) => void }) {
           <svg width={layout.width} height={layout.height} role="img" aria-label="Service map">
             <defs>
               <marker id="map-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-                <path d="M0 0L10 5L0 10z" fill="var(--text-3)" />
+                <path d="M0 0L10 5L0 10z" fill="var(--color-border-strong)" />
               </marker>
             </defs>
             {data.edges.map((e) => {

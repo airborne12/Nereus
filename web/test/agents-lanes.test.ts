@@ -158,24 +158,24 @@ test('drawing: row kinds, the width of a lane, and the shape of a lane through a
   assert.deepEqual([half(0, 200_000), half(100_000, 200_000), half(900_000, 200_000)], [1, 4, 8]);
   assert.deepEqual([indent(0), indent(1)], [48, 68]);
   const g = { lane: 0, from: 100_000, at: 100_000, to: 200_000, above: true, below: true };
-  assert.equal(bandPath({ ...g, kind: 'step' }, 200_000), 'M16,0L16,14L12,28L28,28L24,14L24,0Z');
+  assert.equal(bandPath({ ...g, kind: 'step' }, 200_000), 'M16,0L16,16L12,32L28,32L24,16L24,0Z');
   // The first row starts at its node; the last one ends there.
-  assert.equal(bandPath({ ...g, kind: 'step', above: false }, 200_000), 'M16,14L12,28L28,28L24,14Z');
-  assert.equal(bandPath({ ...g, kind: 'step', below: false }, 200_000), 'M16,0L16,14L24,14L24,0Z');
+  assert.equal(bandPath({ ...g, kind: 'step', above: false }, 200_000), 'M16,16L12,32L28,32L24,16Z');
+  assert.equal(bandPath({ ...g, kind: 'step', below: false }, 200_000), 'M16,0L16,16L24,16L24,0Z');
   // A closed turn that ends the session keeps a short tail; a compaction is a funnel.
-  assert.equal(bandPath({ ...g, kind: 'closed', below: false }, 200_000), 'M16,0L16,18L12,44L28,44L24,18L24,0Z');
-  assert.equal(bandPath({ ...g, kind: 'cut', from: 200_000, to: 25_000 }, 200_000), 'M12,0V8C12,17 19,17 19,26V34H21V26C21,17 28,17 28,8V0Z');
+  assert.equal(bandPath({ ...g, kind: 'closed', below: false }, 200_000), 'M16,0L16,16L12,38L28,38L24,16L24,0Z');
+  assert.equal(bandPath({ ...g, kind: 'cut', from: 200_000, to: 25_000 }, 200_000), 'M12,0V7C12,16 19,16 19,25V32H21V25C21,16 28,16 28,7V0Z');
   assert.equal(bandPath({ ...g, kind: 'more' }, 200_000), null);
 });
 
 test('only the rows near the window are drawn: tops by row height, and the rows a window touches', () => {
   const rows = laneRows(tree, { items: ALL, open: new Set(['t:m:1', branchKey('a')]) });
-  // An open turn, six steps, a closed turn: 36 + 6 x 28 + 54.
+  // An open turn, six steps, a closed turn: 40 + 6 x 32 + 48.
   const tops = rowTops(rows);
-  assert.deepEqual(tops, [0, 36, 64, 92, 120, 148, 176, 204, 258]);
-  assert.deepEqual(windowOf(tops, 0, 100, 0), [0, 4]);
-  assert.deepEqual(windowOf(tops, 64, 28, 0), [2, 3]);
-  assert.deepEqual(windowOf(tops, 64, 28, 30), [0, 5]);
+  assert.deepEqual(tops, [0, 40, 72, 104, 136, 168, 200, 232, 280]);
+  assert.deepEqual(windowOf(tops, 0, 100, 0), [0, 3]);
+  assert.deepEqual(windowOf(tops, 72, 32, 0), [2, 3]);
+  assert.deepEqual(windowOf(tops, 72, 32, 34), [0, 5]);
   assert.deepEqual(windowOf(tops, 250, 500, 0), [7, 8]);
   assert.deepEqual(windowOf(tops, -50, 20, 0), [0, 0]);
   assert.deepEqual(windowOf(tops, 900, 100, 0), [8, 8]);

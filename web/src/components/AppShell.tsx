@@ -118,7 +118,7 @@ export function AppShell({ page, user, favorites, agents, onHome, onNavigate, on
                   {!collapsed && (it.page === 'saved' || it.page === 'dashboards') && (
                     <button type="button" className="fav-toggle" aria-label={`${showFav[it.page] ? 'Hide' : 'Show'} favorite ${it.label.toLowerCase()}`}
                       title={showFav[it.page] ? 'Hide favorites' : 'Show favorites'} onClick={() => setShowFav({ ...showFav, [it.page]: !showFav[it.page] })}>
-                      <Icon name={showFav[it.page] ? 'chevron-down' : 'chevron-right'} size={12} />
+                      <Icon name={showFav[it.page] ? 'chevron-down' : 'chevron-right'} />
                     </button>
                   )}
                 </div>

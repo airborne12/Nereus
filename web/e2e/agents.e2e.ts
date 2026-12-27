@@ -275,7 +275,7 @@ test('SQL: the statements behind the page, one read-only section each, with Copy
   await total('2 sessions');
   await page.getByRole('button', { name: 'SQL', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Generated SQL' });
-  assert.deepEqual(await dialog.locator('.ag-stmt h4 > span:first-child').allInnerTexts(), ['Rows', 'Total']);
+  assert.deepEqual(await dialog.locator('.ag-stmt h3 > span:first-child').allInnerTexts(), ['Rows', 'Total']);
   assert.match(await dialog.getByRole('region', { name: 'Rows' }).locator('pre').innerText(), new RegExp(`FROM ${db}\\.agent_sessions s\\nLEFT JOIN [^\\n]+agent_risks[^\\n]+\\nLEFT JOIN [\\s\\S]+${db}\\.agent_reviews[\\s\\S]+\\nWHERE s\\.kind = 'main'`));
   assert.equal(await dialog.getByRole('button', { name: 'Copy' }).count(), 2);
   await shot(page, 'a2-sql');
@@ -295,7 +295,7 @@ test('Export: every matching session as a table or as conversations, with a prev
   await dialog.getByLabel(/Conversations/).check();
   await dialog.locator('.ag-preview', { hasText: '"role":"system"' }).waitFor();
   await dialog.getByRole('button', { name: 'Show the SQL that reads this file' }).click();
-  assert.deepEqual(await dialog.locator('.ag-stmt h4 > span:first-child').allInnerTexts(), ['Preview', 'Size', 'Sessions and prompts', 'Messages']);
+  assert.deepEqual(await dialog.locator('.ag-stmt h3 > span:first-child').allInnerTexts(), ['Preview', 'Size', 'Sessions and prompts', 'Messages']);
   await shot(page, 'a3-export');
   const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download' }).click()]);
   assert.match(download.suggestedFilename(), /^agent-conversations-\d{14}\.jsonl$/);
@@ -466,7 +466,7 @@ test('a compaction, the Jump to buttons, the arrow keys and the SQL of the selec
 
   await page.getByRole('button', { name: 'SQL', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Generated SQL' });
-  assert.deepEqual(await dialog.locator('.ag-stmt h4 > span:first-child').allInnerTexts(), ['Session', 'Turns', 'Marks', 'Risks', 'Memories written', 'Steps', 'Step', 'Input', 'Output', 'Prompt']);
+  assert.deepEqual(await dialog.locator('.ag-stmt h3 > span:first-child').allInnerTexts(), ['Session', 'Turns', 'Marks', 'Risks', 'Memories written', 'Steps', 'Step', 'Input', 'Output', 'Prompt']);
   await page.keyboard.press('Escape');
   // A place that does not exist says so on the right; the lanes stay.
   await page.goto(`${base}/agents/sessions/${MAIN_ID}?sel=${encodeURIComponent(main('s', 3))}`);
@@ -515,7 +515,7 @@ test('Compare: two ticked sessions as two rows of facts, then their lanes side b
   await page.locator('.ag-crow .ag-trow.closed').first().waitFor();
   assert.equal(await page.locator('.ag-crow').count(), 4);
   await page.getByRole('button', { name: 'SQL', exact: true }).click();
-  assert.deepEqual(await page.getByRole('dialog', { name: 'Generated SQL' }).locator('.ag-stmt h4 > span:first-child').allInnerTexts(), ['Sessions', 'Turns', 'Steps of turn 2']);
+  assert.deepEqual(await page.getByRole('dialog', { name: 'Generated SQL' }).locator('.ag-stmt h3 > span:first-child').allInnerTexts(), ['Sessions', 'Turns', 'Steps of turn 2']);
   await page.keyboard.press('Escape');
 });
 
@@ -524,8 +524,8 @@ test('a long session: only the rows near the window are drawn, and a long turn c
   await page.getByRole('heading', { name: 'A long session', level: 1 }).waitFor();
   await lane(`t:${LONG_ID}:1`).waitFor();
   assert.match(await page.locator('.ag-sfacts').innerText(), /152 turns · 275 steps/);
-  // 152 closed turns of 54 px each in a window 900 px high: a few are drawn, the rest are room to scroll.
-  assert.ok(await page.getByRole('tree').evaluate((el) => el.scrollHeight) > 152 * 54);
+  // 152 closed turns of 48 px each in a window 900 px high: a few are drawn, the rest are room to scroll.
+  assert.ok(await page.getByRole('tree').evaluate((el) => el.scrollHeight) > 152 * 48);
   const drawn = await page.locator('.ag-trow').count();
   assert.ok(drawn >= 15 && drawn < 60, `${drawn} rows drawn`);
   assert.equal(await lane(`t:${LONG_ID}:152`).count(), 0);
@@ -616,7 +616,7 @@ test('the dark theme and a 400 px window', async () => {
     const css = (sel: string, prop: 'backgroundColor' | 'color' | 'fill') => getComputedStyle(document.querySelector(sel)!)[prop];
     return [css('.ag-spage', 'backgroundColor'), css('.ag-shead h1', 'color'), css('.ag-rl', 'fill'), css('.ag-msg.assistant .ag-bub', 'backgroundColor')];
   });
-  assert.deepEqual(colors, ['rgb(20, 24, 29)', 'rgb(227, 231, 236)', 'rgb(71, 69, 111)', 'rgb(38, 44, 55)']);
+  assert.deepEqual(colors, ['rgb(33, 39, 42)', 'rgb(242, 244, 248)', 'rgb(105, 41, 196)', 'rgb(52, 58, 63)']);
   await shot(dark, 'a9-dark');
   await dark.goto(`${base}/agents/compare?a=${MAIN_ID}&b=${OTHER}`);
   await dark.locator('.ag-crow.dif').waitFor();

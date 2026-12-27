@@ -11,8 +11,8 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   return (
     <div className="modal-back" onMouseDown={onClose}>
       <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-label={title} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="modal-head"><strong>{title}</strong><span className="grow" />
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="close" size={14} /></button>
+        <div className="modal-head"><h2>{title}</h2><span className="grow" />
+          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
         </div>
         {children}
       </div>

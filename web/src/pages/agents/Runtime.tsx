@@ -68,7 +68,7 @@ export function Runtime({ data, from, to, sort, rank, zoom, open }: Props) {
         <div className="ov-between"><h2>{caption}</h2><small>Choose a bar to zoom in</small></div>
         <div className="ov-plot">
         <div className="ov-axis" aria-hidden="true"><span>{format(max, sort)}</span><span>{format(max / 2, sort)}</span><span>0</span></div>
-        <div className="ov-hist" role="group" aria-label={caption}>
+        <div className="ov-hist" role="group" aria-label={caption} data-design-ignore="a bar is as wide as its time slot; the range picker does the same">
           {bins.map((b, i) => {
             const v = metric(b.row ?? {}, sort);
             return <button type="button" key={i} disabled={v == null || b.to <= b.from || b.to - b.from >= to - from}
@@ -95,7 +95,7 @@ export function Runtime({ data, from, to, sort, rank, zoom, open }: Props) {
         {(['inputs', 'cached', 'written', 'outputs'] as const).map((key, i) =>
           <div className="ov-usage-row" key={key}>
             <span>{['New input', 'Cache read', 'Cache write', 'Output'][i]}</span>
-            <span className="ov-track"><i style={{ width: Math.min(100, 100 * num(t[key]) / Math.max(1, num(t.tokens))) + '%', background: `var(--series-${i + 1})` }} /></span>
+            <span className="ov-track"><i style={{ width: Math.min(100, 100 * num(t[key]) / Math.max(1, num(t.tokens))) + '%', background: `var(--color-series-${i + 1})` }} /></span>
             <b title={text(t[key])}>{fmt(t[key])}</b>
           </div>)}
       </section>
@@ -141,8 +141,8 @@ export function Runtime({ data, from, to, sort, rank, zoom, open }: Props) {
       {calls.map((r) => <button type="button" key={text(r.session_id) + ':' + text(r.seq)} className="ov-call" onClick={() => open(callUrl(r))}>
         <time>{when(r.ts)}</time>
         <div>
-          <strong className="ov-clip">{taskName(r)}</strong>
-          <small className="ov-clip">
+          <strong className="ov-clip" title={taskName(r)}>{taskName(r)}</strong>
+          <small className="ov-clip" title={text(r.resource) || undefined}>
             {r.session_id !== r.root_id && (text(r.agent_name) || 'Sub-agent') + ' · '}Turn {text(r.turn)} · Step {text(r.step)}
             {r.resource ? ' · ' + text(r.resource) : ''}
             {text(r.trace_id) ? ` · trace:${text(r.trace_id).slice(0, 8)}` : ''}
@@ -154,7 +154,7 @@ export function Runtime({ data, from, to, sort, rank, zoom, open }: Props) {
           {sort === 'cache' && r.cache_pct != null && <span className="ov-warn"> · {Number(r.cache_pct)}% hit</span>}
         </span>
         <b>{sort === 'tokens' || sort === 'cache' ? fmt(sort === 'cache' ? r.uncached_tokens : r.tokens) : elapsed(r.duration_us)}</b>
-        <Icon name="chevron-right" size={14} />
+        <Icon name="chevron-right" />
       </button>)}
     </section>
   </>;

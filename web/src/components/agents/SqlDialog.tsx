@@ -6,7 +6,7 @@ import { Modal } from '../Modal.tsx';
 export function SqlSection({ statement }: { statement: Statement }) {
   return (
     <section className="ag-stmt" aria-label={statement.title}>
-      <h4><span>{statement.title}</span><CopyButton className="btn small" text={statement.sql}>Copy</CopyButton></h4>
+      <h3><span>{statement.title}</span><CopyButton className="btn small" text={statement.sql}>Copy</CopyButton></h3>
       <pre className="sql" tabIndex={0}>{statement.sql}</pre>
     </section>
   );

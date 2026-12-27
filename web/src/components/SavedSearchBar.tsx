@@ -66,8 +66,8 @@ export function AlertsModal({ target, onClose, onChanged }: { target: AlertTarge
   return (
     <Modal title={`Alerts for "${title}"`} onClose={onClose} wide>
       {alerts.length > 0 && (
-        <table className="list">
-          <thead><tr><th>State</th><th>Condition</th><th>Notify</th><th>Last check</th><th>{onTile ? 'Value' : 'Matches'}</th><th /></tr></thead>
+        <table className="list alerts">
+          <thead><tr><th>State</th><th>Condition</th><th>Notify</th><th>Last check</th><th className="num">{onTile ? 'Value' : 'Matches'}</th><th /></tr></thead>
           <tbody>
             {alerts.map((a) => (
               <tr key={a.id}>
@@ -75,7 +75,7 @@ export function AlertsModal({ target, onClose, onChanged }: { target: AlertTarge
                 <td>{alertCondition(a)}</td>
                 <td>{a.webhookName}</td>
                 <td>{timeAgo(a.lastCheckedAt)}</td>
-                <td className="mono">{a.lastValue ?? '–'}{a.lastGroup !== null && <span className="muted"> ({a.lastGroup || '(empty)'})</span>}</td>
+                <td className="num mono">{a.lastValue ?? '–'}{a.lastGroup !== null && <span className="muted"> ({a.lastGroup || '(empty)'})</span>}</td>
                 <td>
                   <button type="button" className="link small" onClick={() => api.content.silenceAlert(a.id, a.silencedUntil && Date.parse(a.silencedUntil) > Date.now() ? 0 : 60).then(load)}>
                     {a.silencedUntil && Date.parse(a.silencedUntil) > Date.now() ? 'Unsilence' : 'Silence 1h'}</button>{' '}
@@ -86,7 +86,7 @@ export function AlertsModal({ target, onClose, onChanged }: { target: AlertTarge
           </tbody>
         </table>
       )}
-      <h4>New alert</h4>
+      <h3>New alert</h3>
       {hooks && hooks.length === 0 ? (
         <p className="muted">No webhooks yet. An admin adds them under Team settings → Webhooks; alerts are sent there.</p>
       ) : (
@@ -133,6 +133,7 @@ export function SavedSearchBar({ search, dirty, fields, onUpdated, onSavedAs, on
       setError((e as Error).message);
     }
   };
+  const note = `Created by ${search.createdBy ?? 'someone'}. Updated ${timeAgo(search.updatedAt)}.`;
   return (
     <div className="saved-bar">
       <button type="button" className="link small" onClick={() => go('/search/list')}>Saved Searches</button><span className="muted">/</span>
@@ -142,15 +143,14 @@ export function SavedSearchBar({ search, dirty, fields, onUpdated, onSavedAs, on
         onClick={() => api.content.favoriteSearch(search.id, !search.favorite).then(() => onUpdated({ ...search, favorite: !search.favorite }))}>★</button>
       <input className="tags-input" aria-label="Tags" value={tags} placeholder="tags" onChange={(e) => setTags(e.target.value)}
         onBlur={() => tags !== savedTags && update({ tags: tags.split(',').map((t) => t.trim()).filter(Boolean) })} />
-      <span className="grow" />
-      <span className="muted small">Created by {search.createdBy ?? 'someone'}. Updated {timeAgo(search.updatedAt)}.</span>
+      <span className="saved-note" title={note}>{note}</span>
       <button type="button" className={`btn small${dirty ? ' primary' : ''}`} disabled={!dirty} onClick={() => update(fields)}>Update</button>
       <button type="button" className="btn small" onClick={onSavedAs}>Save as new</button>
-      <button type="button" className="btn small" onClick={() => setAlerts(true)}><Icon name="bell" size={12} /> Alerts <StateChip state={search.alertState} /></button>
+      <button type="button" className="btn small" onClick={() => setAlerts(true)}><Icon name="bell" /> Alerts <StateChip state={search.alertState} /></button>
       {confirm ? (
         <span className="small">Delete? <button type="button" className="link" onClick={() => api.content.deleteSearch(search.id).then(onDeleted)}>Yes</button>{' '}
           <button type="button" className="link" onClick={() => setConfirm(false)}>No</button></span>
-      ) : <button type="button" className="icon-btn" aria-label="Delete saved search" title="Delete saved search" onClick={() => setConfirm(true)}><Icon name="close" size={12} /></button>}
+      ) : <button type="button" className="icon-btn" aria-label="Delete saved search" title="Delete saved search" onClick={() => setConfirm(true)}><Icon name="close" /></button>}
       {error && <span className="error small">{error}</span>}
       {alerts && <AlertsModal target={{ kind: 'search', search }} onClose={() => setAlerts(false)}
         onChanged={() => api.content.search(search.id).then(onUpdated)} />}

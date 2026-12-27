@@ -1,0 +1,155 @@
+/* The only file that may hold raw sizes and colours. DESIGN.md explains the choices.
+   Values are IBM Carbon's; the colour comments name the Carbon steps. */
+:root {
+  color-scheme: light dark;
+
+  /* spacing */
+  --spacing-01: 0.125rem; /* 2px */
+  --spacing-02: 0.25rem; /* 4px */
+  --spacing-03: 0.5rem; /* 8px */
+  --spacing-04: 0.75rem; /* 12px */
+  --spacing-05: 1rem; /* 16px */
+  --spacing-06: 1.5rem; /* 24px */
+  --spacing-07: 2rem; /* 32px */
+  --spacing-08: 2.5rem; /* 40px */
+  --spacing-09: 3rem; /* 48px */
+  --spacing-10: 4rem; /* 64px */
+  --spacing-11: 5rem; /* 80px */
+  --spacing-12: 6rem; /* 96px */
+  --spacing-13: 10rem; /* 160px */
+
+  /* heights of controls and rows */
+  --size-xs: 1.5rem; /* 24px */
+  --size-sm: 2rem; /* 32px */
+  --size-md: 2.5rem; /* 40px */
+  --size-lg: 3rem; /* 48px */
+  --size-xl: 4rem; /* 64px */
+  --size-2xl: 5rem; /* 80px */
+
+  /* icons */
+  --icon-sm: 1rem; /* 16px */
+  --icon-md: 1.25rem; /* 20px */
+
+  /* fixed areas of the layout */
+  --layout-rail: 3rem; /* 48px, the collapsed navigation */
+  --layout-nav: 14rem; /* 224px */
+  --layout-panel: 16rem; /* 256px, filters and menus */
+  --layout-side: 22rem; /* 352px, a second column of details */
+  --layout-text: 48rem; /* 768px, a chat or a paragraph */
+  --layout-dialog: 56rem; /* 896px */
+  --layout-page: 64rem; /* 1024px, forms and settings */
+  --layout-max: 99rem; /* 1584px */
+  --page-inset: var(--spacing-05); /* the left and right edge every page shares */
+  --layout-chart: 20rem; /* 320px, the height of a chart or a code box */
+
+  /* corners */
+  --radius-none: 0;
+  --radius-control: 0.25rem; /* 4px */
+  --radius-panel: 0.5rem; /* 8px */
+  --radius-full: 9999px;
+
+  /* type, used as font: var(--type-body) */
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Noto Sans SC",
+    "DejaVu Sans", "WenQuanYi Micro Hei", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --type-label: 400 0.75rem / 1.33333 var(--font-sans); /* 12/16 */
+  --type-code: 400 0.75rem / 1.33333 var(--font-mono); /* 12/16 */
+  --type-body-compact: 400 0.875rem / 1.28572 var(--font-sans); /* 14/18 */
+  --type-body: 400 0.875rem / 1.42857 var(--font-sans); /* 14/20 */
+  --type-body-lg: 400 1rem / 1.5 var(--font-sans); /* 16/24 */
+  --type-code-lg: 400 1rem / 1.5 var(--font-mono); /* 16/24 */
+  --type-heading-01: 600 0.875rem / 1.42857 var(--font-sans); /* 14/20 */
+  --type-heading-02: 600 1rem / 1.5 var(--font-sans); /* 16/24 */
+  --type-heading-03: 400 1.25rem / 1.4 var(--font-sans); /* 20/28 */
+  --type-figure: 600 1.75rem / 1.28572 var(--font-sans); /* 28/36, one number on a tile */
+  --tracking-caps: 0.05em; /* for small headings in capitals */
+
+  /* breakpoints; @media cannot read var(), so copy these rem values */
+  --breakpoint-md: 42rem; /* 672px */
+  --breakpoint-lg: 66rem; /* 1056px */
+  --breakpoint-xlg: 82rem; /* 1312px */
+  --breakpoint-max: 99rem; /* 1584px */
+
+  /* what changes with the window: touch sizes first, dense sizes from 672px */
+  --control-height: var(--size-lg);
+  --control-height-compact: var(--size-sm);
+  --control-type: var(--type-body-lg);
+  --control-code: var(--type-code-lg);
+  --row-height: var(--size-lg);
+  --row-height-dense: var(--size-sm);
+  --type-page: var(--type-heading-02); /* the title of a page */
+
+  /* surfaces */
+  --color-bg: light-dark(#f2f4f8, #121619); /* cool gray 10, 100 */
+  --color-surface: light-dark(#ffffff, #21272a); /* white, cool gray 90 */
+  --color-field: light-dark(#f2f4f8, #343a3f); /* cool gray 10, 80 */
+  --color-hover: light-dark(#f2f4f8, #2b3236); /* cool gray 10, 90 hover */
+  --color-selected: light-dark(#d9fbfb, #022b30); /* teal 10, 90 */
+  --color-border: light-dark(#dde1e6, #4d5358); /* cool gray 20, 70 */
+  --color-border-strong: light-dark(#878d96, #878d96); /* cool gray 50 */
+  --color-overlay: rgb(18 22 25 / 0.5); /* cool gray 100 */
+
+  /* text */
+  --color-text: light-dark(#121619, #f2f4f8); /* cool gray 100, 10 */
+  --color-text-secondary: light-dark(#4d5358, #c1c7cd); /* cool gray 70, 30 */
+
+  /* the brand: what can be pressed, what is chosen, where the focus is */
+  --color-action: #007d79; /* teal 60 */
+  --color-action-hover: #005d5d; /* teal 70 */
+  --color-on-action: #ffffff;
+  --color-link: light-dark(#007d79, #3ddbd9); /* teal 60, 30 */
+  --color-focus: light-dark(#007d79, #3ddbd9);
+
+  /* states; never the brand colour */
+  --color-success: light-dark(#198038, #42be65); /* green 60, 40 */
+  --color-success-soft: light-dark(#defbe6, #022d0d); /* green 10, 90 */
+  --color-warning: light-dark(#8e6a00, #f1c21b); /* yellow 60, 30 */
+  --color-warning-soft: light-dark(#fcf4d6, #302400); /* yellow 10, 90 */
+  --color-warning-mark: light-dark(#d2a106, #f1c21b); /* yellow 40, 30, for shapes without text */
+  --color-danger: light-dark(#da1e28, #ff8389); /* red 60, 40 */
+  --color-danger-soft: light-dark(#fff1f1, #520408); /* red 10, 90 */
+  --color-info: light-dark(#0f62fe, #78a9ff); /* blue 60, 40 */
+
+  /* who did the work in a trajectory */
+  --color-model: light-dark(#8a3ffc, #be95ff); /* purple 60, 40 */
+  --color-model-soft: light-dark(#f6f2ff, #31135e); /* purple 10, 90 */
+  --color-model-line: light-dark(#d4bbff, #6929c4); /* purple 30, 70 */
+  --color-tool: light-dark(#1192e8, #1192e8); /* cyan 50 */
+  --color-subagent: light-dark(#9f1853, #ee5396); /* magenta 70, 50 */
+
+  /* data series, always taken in this order */
+  --color-series-1: #1192e8; /* cyan 50 */
+  --color-series-2: light-dark(#9f1853, #d02670); /* magenta 70, 60 */
+  --color-series-3: light-dark(#8a3ffc, #a56eff); /* purple 60, 50 */
+  --color-series-4: #009d9a; /* teal 50 */
+  --color-series-5: light-dark(#8a3800, #ba4e00); /* orange 70, 60 */
+  --color-series-6: #ee5396; /* magenta 50 */
+  --color-series-7: light-dark(#0f62fe, #4589ff); /* blue 60, 50 */
+  --color-series-8: #b28600; /* yellow 50 */
+
+  /* layers above the page */
+  --shadow-menu: 0 0.5rem 1.5rem rgb(18 22 25 / 0.25);
+  --shadow-drawer: -0.75rem 0 2rem rgb(18 22 25 / 0.25);
+}
+
+/* from 672px */
+@media (width >= 42rem) {
+  :root {
+    --control-height: var(--size-sm);
+    --control-height-compact: var(--size-xs);
+    --control-type: var(--type-body-compact);
+    --control-code: var(--type-code);
+    --row-height: var(--size-sm);
+    --row-height-dense: var(--size-xs);
+    --type-page: var(--type-heading-03);
+  }
+}
+
+/* a theme set by hand */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

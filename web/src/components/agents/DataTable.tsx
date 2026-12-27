@@ -109,8 +109,8 @@ export function DataTable({ def, columns, rows, sort, dir, onSort, onOpen, onRis
           {picked && (
             <th className="ag-pick">
               {picked.length > 0 && (
-                <input type="checkbox" checked={false} ref={(el) => { if (el) el.indeterminate = true; }} onChange={onClearPicked}
-                  aria-label="Clear the ticked sessions" title="Clear the ticked sessions" />
+                <label title="Clear the ticked sessions"><input type="checkbox" checked={false} ref={(el) => { if (el) el.indeterminate = true; }} onChange={onClearPicked}
+                  aria-label="Clear the ticked sessions" /></label>
               )}
             </th>
           )}
@@ -133,8 +133,8 @@ export function DataTable({ def, columns, rows, sort, dir, onSort, onOpen, onRis
               onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(row); }}>
               {picked && (
                 <td className="ag-pick" onClick={(e) => e.stopPropagation()}>
-                  <input type="checkbox" checked={ticked} disabled={!ticked && picked.length >= PAIR} onChange={() => onPick?.(id)}
-                    aria-label="Tick this session to compare it" />
+                  <label><input type="checkbox" checked={ticked} disabled={!ticked && picked.length >= PAIR} onChange={() => onPick?.(id)}
+                    aria-label="Tick this session to compare it" /></label>
                 </td>
               )}
               {cols.map((c) => <td key={c.name} className={isNumeric(c.kind) ? 'num' : c.fill ? 'ag-fill' : ''}>{cell(def, c, row, onRisk, onSource)}</td>)}

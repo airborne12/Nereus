@@ -51,7 +51,7 @@ export function ChartBuilder({ value, onRun }: { value: api.ChartDef; onRun: (d:
           )}
           {d.series.length > 1 && (
             <button type="button" className="icon-btn" aria-label={`Remove series ${i + 1}`} onClick={() => setD({ ...d, series: d.series.filter((_, j) => j !== i) })}>
-              <Icon name="close" size={12} />
+              <Icon name="close" />
             </button>
           )}
         </div>
@@ -67,7 +67,7 @@ export function ChartBuilder({ value, onRun }: { value: api.ChartDef; onRun: (d:
         <label className="sql-field group"><span className="sql-kw">GROUP BY</span>
           <input aria-label="Group by" className="mono" list="string-fields" value={d.groupBy ?? ''} placeholder="none"
             onChange={(e) => setD({ ...d, groupBy: e.target.value || undefined })} /></label>
-        <button type="submit" className="btn primary"><Icon name="play" size={12} /> Run</button>
+        <button type="submit" className="btn primary"><Icon name="play" /> Run</button>
       </div>
     </form>
   );

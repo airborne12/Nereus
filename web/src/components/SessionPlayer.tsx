@@ -52,7 +52,9 @@ export function SessionPlayer({ detail, at, go }: { detail: api.SessionDetail; a
     Promise.all([import('rrweb'), import('rrweb/dist/style.css')]).then(([{ Replayer }]) => {
       if (cancelled) return;
       try {
-        r = new Replayer(events as never, { root: host.current!, skipInactive: true, showWarning: false, mouseTail: { strokeStyle: 'var(--accent)' } as never });
+        // The mouse trail is drawn on a canvas, which cannot read var().
+        const strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--color-action').trim();
+        r = new Replayer(events as never, { root: host.current!, skipInactive: true, showWarning: false, mouseTail: { strokeStyle } as never });
       } catch (e) {
         return setError(`This recording cannot be replayed: ${(e as Error).message}`);
       }
@@ -124,7 +126,7 @@ export function SessionPlayer({ detail, at, go }: { detail: api.SessionDetail; a
         </div>
         {hasReplay && <div className="player-bar">
           <button type="button" className="icon-btn" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle} disabled={!player}>
-            <Icon name={playing ? 'pause' : 'play'} size={14} /></button>
+            <Icon name={playing ? 'pause' : 'play'} /></button>
           <span className="mono small" aria-label="Replay time">{clock(now)} / {clock(meta.totalTime)}</span>
           <div className="progress" role="slider" aria-label="Seek" aria-valuemin={0} aria-valuemax={meta.totalTime} aria-valuenow={Math.round(now)}
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * meta.totalTime); }}>

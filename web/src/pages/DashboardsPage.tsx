@@ -24,7 +24,7 @@ export function DashboardsPage({ go, onChanged }: { go: (url: string) => void; o
         <span className="grow" />
         <input aria-label="Search by name" placeholder="Search by name" value={q} onChange={(e) => setQ(e.target.value)} />
         <button type="button" className="btn primary" onClick={() => api.content.createDashboard({ name: 'Untitled dashboard', tiles: [] })
-          .then((d) => go(`/dashboards/${d.id}`), (e) => setError(e.message))}><Icon name="plus" size={12} /> New Dashboard</button>
+          .then((d) => go(`/dashboards/${d.id}`), (e) => setError(e.message))}><Icon name="plus" /> New Dashboard</button>
       </div>
       {error && <div className="error">{error}</div>}
       {items && items.length === 0 && <div className="empty">No dashboards yet. Create one, or save a chart from Chart explorer.</div>}
@@ -131,6 +131,7 @@ export function DashboardPage({ id, go, onChanged }: { id: number; go: (url: str
 
   return (
     <div className="dashboard-page">
+      <h1 className="sr-only">{d.name}</h1>
       <div className="dashboard-head">
         <button type="button" className="link small" onClick={() => go('/dashboards/list')}>Dashboards</button><span className="muted">/</span>
         <input className="title-input" aria-label="Dashboard name" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })}
@@ -143,7 +144,7 @@ export function DashboardPage({ id, go, onChanged }: { id: number; go: (url: str
         <button type="button" className={`btn${live ? ' primary' : ''}`} aria-pressed={live} onClick={() => setLive(!live)} title="Refresh every 30 seconds">
           {live && <span className="live-dot" />} Live</button>
         <button type="button" className="btn" onClick={() => setNow(Date.now())}>Refresh dashboard</button>
-        <button type="button" className="btn primary" onClick={() => setEditing('new')}><Icon name="plus" size={12} /> New Tile</button>
+        <button type="button" className="btn primary" onClick={() => setEditing('new')}><Icon name="plus" /> New Tile</button>
         {confirmDelete ? (
           <span className="small">Delete this dashboard?{' '}
             <button type="button" className="link" onClick={() => api.content.deleteDashboard(d.id).then(() => { onChanged(); go('/dashboards/list'); })}>Yes</button>{' '}
@@ -160,7 +161,7 @@ export function DashboardPage({ id, go, onChanged }: { id: number; go: (url: str
               <span className="grow" />
               {tileAlert(t.id) && (
                 <button type="button" className={`icon-btn tile-bell ${tileAlert(t.id)!.toLowerCase()}`} aria-label={`Alerts for ${t.title}: ${tileAlert(t.id)}`}
-                  title={`Alerts: ${tileAlert(t.id)}`} onClick={() => setAlertsFor(t)}><Icon name="bell" size={13} /></button>
+                  title={`Alerts: ${tileAlert(t.id)}`} onClick={() => setAlertsFor(t)}><Icon name="bell" /></button>
               )}
               <button type="button" className="icon-btn" aria-label={`Tile menu ${t.title}`} aria-expanded={menu === t.id} onClick={() => setMenu(menu === t.id ? null : t.id)}>⋯</button>
               {menu === t.id && (

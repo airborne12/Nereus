@@ -99,7 +99,7 @@ export function TablePage({ def, search, go, admin }: { def: PageDef; search: st
             </button>
           )}
           {(def.name === 'sessions' || def.name === 'memories') && (
-            <button type="button" aria-haspopup="dialog" onClick={() => setDialog('import')}>Import</button>
+            <button type="button" className="ag-import" aria-haspopup="dialog" onClick={() => setDialog('import')}>Import</button>
           )}
           <button type="button" aria-haspopup="dialog" disabled={!fresh} onClick={() => setDialog('export')}>Export</button>
           <ColumnsMenu def={def} shown={columns} onChange={(c) => change({ ...state, columns: c })} />

@@ -8,8 +8,9 @@ export const LANE = 20;
 /** Room to the right of a node for a branch, before the text of the row starts. */
 const TEXT = 28;
 export type RowKind = 'turn' | 'closed' | 'step' | 'branch' | 'cut' | 'more';
-export const HEIGHT: Record<RowKind, number> = { turn: 36, closed: 54, step: 28, branch: 28, cut: 34, more: 28 };
-export const NODE_Y: Record<RowKind, number> = { turn: 18, closed: 18, step: 14, branch: 14, cut: 17, more: 14 };
+/** The same heights as --size-sm, --size-md and --size-lg in design/tokens.css. */
+export const HEIGHT: Record<RowKind, number> = { turn: 40, closed: 48, step: 32, branch: 32, cut: 32, more: 32 };
+export const NODE_Y: Record<RowKind, number> = { turn: 20, closed: 16, step: 16, branch: 16, cut: 16, more: 16 };
 
 /** A turn that is not open takes a taller row, for the chain of its steps. */
 export const kindOf = (r: { type: LaneRow['type']; open?: boolean }): RowKind => (r.type === 'turn' && !r.open ? 'closed' : r.type);

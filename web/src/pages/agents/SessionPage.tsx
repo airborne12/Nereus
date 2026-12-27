@@ -235,6 +235,7 @@ export function SessionPage({ id, search, go, admin }: { id: string; search: str
   if (!tree) return <div className="ag-spage"><header className="ag-shead"><div className="ag-stitle">{back}<h1>Session</h1></div></header><div className="empty">Loading…</div></div>;
 
   const m = { ...tree.main.row, ...saved };
+  const name = sessionName({ ...m, first_input: tree.main.turns[0]?.userInput });
   const evidence = evidenceKey(m);
   const started = timeOf(m.started_at);
   const ended = timeOf(m.last_event_at);
@@ -267,7 +268,7 @@ export function SessionPage({ id, search, go, admin }: { id: string; search: str
     <div className="ag-spage">
       <header className="ag-shead">
         <div className="ag-stitle">
-          {back}<h1>{sessionName({ ...m, first_input: tree.main.turns[0]?.userInput })}</h1><code title="session_id">{tree.main.sid}</code>
+          {back}<h1 title={name}>{name}</h1><code title="session_id">{tree.main.sid}</code>
           <span className="ag-head-tools">
             <Outcome value={m.outcome} />
             <button type="button" className="rv-open" aria-haspopup="dialog" onClick={() => setReview(true)}>{admin ? 'Review task' : 'View review'}</button>
