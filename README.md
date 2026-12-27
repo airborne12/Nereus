@@ -137,6 +137,9 @@ Browser tests (Playwright + Chromium) drive the built page against a live Doris 
 The tests select their browser time zones explicitly and cover UTC, Asia/Shanghai, and phone layouts.
 HTTP compatibility tests bind an ephemeral port and use a local non-loopback IPv4 address;
 set `BROWSER_HTTP_HOST` to choose the address. They verify the actual system clipboard too.
+For the look of the UI, read [DESIGN.md](DESIGN.md) (中文) first; every size and colour comes from
+`web/design/tokens.css`. `npm run design:lint` finds raw values, and `npm run design:check` renders the
+pages in light and dark, on phones and desktops, checks them and leaves screenshots in `.design-check/`.
 For schema Stream Load tests, set `DORIS_TEST=1` and `DORIS_BE_HTTP_URL` to the BE HTTP endpoint.
 
 For a self-contained test of real client ingestion, run `./tests/ingestion/run.sh`.

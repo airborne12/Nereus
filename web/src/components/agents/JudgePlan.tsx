@@ -7,7 +7,7 @@ export function Stage({ no, where, title, children }: { no: number; where: 'dori
     <li className="jg-stage">
       <span className="jg-no">{no}</span>
       <div>
-        <h3>{title}<span className={`jg-where ${where}`}>{where === 'model' ? 'Model, called by Nereus' : 'SQL in Doris'}</span></h3>
+        <h2>{title}<span className={`jg-where ${where}`}>{where === 'model' ? 'Model, called by Nereus' : 'SQL in Doris'}</span></h2>
         {children}
       </div>
     </li>

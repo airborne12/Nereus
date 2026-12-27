@@ -81,7 +81,7 @@ export function SessionsPage({ go }: { go: (url: string) => void }) {
   }
 
   return (
-    <div className="chart-page">
+    <div className="list-page">
       <div className="chart-page-head">
         <h1>Client sessions</h1>
         <span className="grow" />
@@ -109,7 +109,7 @@ export function SessionsPage({ go }: { go: (url: string) => void }) {
           <tbody>
             {items.map((s) => (
               <tr key={s.session_id} className="clickable" onClick={() => open(s)} data-session={s.session_id}>
-                <td><Icon name="laptop" size={12} /> <strong>{s.user_email ?? s.user_name ?? 'Anonymous'}</strong><div className="muted small">{s.service}</div></td>
+                <td><Icon name="laptop" /> <strong>{s.user_email ?? s.user_name ?? 'Anonymous'}</strong><div className="muted small">{s.service}</div></td>
                 <td title={s.started}>{timeAgo(new Date(dorisTimeToMs(s.started)).toISOString())}</td>
                 <td className="mono">{clock(dorisTimeToMs(s.ended) - dorisTimeToMs(s.started))}</td>
                 <td className="mono small ellipsis" title={s.first_url ?? ''}>{s.first_url ? s.first_url.replace(/^https?:\/\/[^/]+/, '') || '/' : ''}</td>

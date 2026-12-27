@@ -30,10 +30,17 @@ export function levelClass(level: unknown): string {
 
 /** Fixed widths for the usual columns; the rest share what is left. */
 const COL_CLASS: Record<string, string> = {
-  timestamp: 'c-time', severity_text: 'c-lvl', status_code: 'c-lvl', service_name: 'c-svc', duration: 'c-dur',
+  timestamp: 'c-time', severity_text: 'c-lvl', status_code: 'c-lvl c-status', service_name: 'c-svc', duration: 'c-dur',
 };
 
-function Cell({ col, row }: { col: api.Column; row: Row }) {
+const NUMBER = /^-?\d[\d,]*(\.\d+)?$/;
+/** Whether every value of a column is a number, so that the column aligns to the right. */
+function isNumeric(key: string, rows: Row[]): boolean {
+  const values = rows.slice(0, 50).map((r) => r[key]).filter((v) => v !== null && v !== undefined && v !== '');
+  return values.length > 0 && values.every((v) => NUMBER.test(String(v)));
+}
+
+function Cell({ col, row, numeric }: { col: api.Column; row: Row; numeric: boolean }) {
   const v = row[col.key];
   if (col.key === 'timestamp') {
     const text = formatTime(v);
@@ -43,7 +50,7 @@ function Cell({ col, row }: { col: api.Column; row: Row }) {
   if (col.key === 'severity_text') return <td className="c-lvl"><span className={levelClass(v)}>{String(v ?? '')}</span></td>;
   if (col.key === 'status_code') {
     return (
-      <td className="c-lvl">
+      <td className="c-lvl c-status">
         {isError(v) ? <span className="lvl lvl-error">Error</span>
           : <span className="muted">{String(v ?? '').replace('STATUS_CODE_', '').toLowerCase()}</span>}
       </td>
@@ -51,7 +58,7 @@ function Cell({ col, row }: { col: api.Column; row: Row }) {
   }
   const text = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
   // Same class as the header cell, so narrow-screen rules hide or size both alike.
-  return <td className={`${COL_CLASS[col.key] ?? ''} ${col.key === 'body' || col.key === 'span_name' ? 'c-body ' : ''}mono`}>{text}</td>;
+  return <td className={`${COL_CLASS[col.key] ?? ''} ${col.key === 'body' || col.key === 'span_name' ? 'c-body ' : ''}${numeric ? 'num ' : ''}mono`}>{text}</td>;
 }
 
 interface Props {
@@ -71,6 +78,7 @@ interface Props {
 export function ResultsTable(p: Props) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone.split('/').at(-1);
   const [widths, setWidths] = useState<Record<string, number>>({});
+  const numeric = new Set(p.columns.filter((c) => isNumeric(c.key, p.rows)).map((c) => c.key));
   // Drag a header's right edge to resize the column; double-click it to restore the default.
   const startResize = (key: string, e: React.MouseEvent) => {
     e.preventDefault();
@@ -96,10 +104,10 @@ export function ResultsTable(p: Props) {
           <thead>
             <tr>
               {p.columns.map((c) => (
-                <th key={c.key} className={COL_CLASS[c.key] ?? ''} style={widths[c.key] ? { width: widths[c.key] } : undefined}>
+                <th key={c.key} className={`${COL_CLASS[c.key] ?? ''}${numeric.has(c.key) ? ' num' : ''}`} style={widths[c.key] ? { width: widths[c.key] } : undefined}>
                   <span className="th">{c.key === 'timestamp' ? `timestamp (${tz})` : c.label}</span>
                   <button type="button" className="th-remove" title="Remove column" aria-label={`Remove column ${c.label}`}
-                    onClick={() => p.onRemoveColumn(c.label)}><Icon name="close" size={10} /></button>
+                    onClick={() => p.onRemoveColumn(c.label)}><Icon name="close" /></button>
                   <span className="th-resize" role="separator" aria-orientation="vertical" aria-label={`Resize column ${c.label}`}
                     onMouseDown={(e) => startResize(c.key, e)}
                     onDoubleClick={() => setWidths(({ [c.key]: _, ...w }) => w)} />
@@ -110,7 +118,7 @@ export function ResultsTable(p: Props) {
           <tbody>
             {p.rows.map((r, i) => (
               <tr key={i} className={i === p.selected ? 'selected' : ''} onClick={() => p.onSelect(i)} data-row={i}>
-                {p.columns.map((c) => <Cell key={c.key} col={c} row={r} />)}
+                {p.columns.map((c) => <Cell key={c.key} col={c} row={r} numeric={numeric.has(c.key)} />)}
               </tr>
             ))}
           </tbody>

@@ -9,6 +9,8 @@
     "build": "tsc -p . && vite build && vite build -c vite.sdk.config.ts",
     "build:demo": "tsc -p . && vite build --mode demo --outDir dist-demo && cp demo/demo-data.json dist-demo/",
     "typecheck": "tsc -p .",
+    "design:lint": "node ../.claude/skills/frontend-design-spec/scripts/lint-tokens.mjs src design/base.css",
+    "design:check": "node design/check.ts",
     "test": "node --test test/*.test.ts",
     "e2e": "node --test e2e/*.e2e.ts"
   },

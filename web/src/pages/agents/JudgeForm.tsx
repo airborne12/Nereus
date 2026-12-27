@@ -77,7 +77,8 @@ export function JudgeForm({ go, admin }: { go: Go; admin: boolean }) {
     return () => { clearTimeout(t); ac.abort(); };
   }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!setup || !draft) return <div className="ag-page">{error ? <div className="error" role="alert">{error}</div> : <p className="muted jg-hint">Loading…</p>}</div>;
+  const back = <button type="button" className="ag-back" onClick={() => go('/agents/judges')}>← Judges</button>;
+  if (!setup || !draft) return <div className="ag-page"><div className="ag-bar"><div className="ag-title">{back}<h1>New judge</h1></div></div>{error ? <div className="error" role="alert">{error}</div> : <p className="muted jg-hint">Loading…</p>}</div>;
   const edit = (field: string, value: string | boolean) => setDraft(editDraft(draft, field, value, setup.templates));
   const fresh = look?.key === asked ? look.answer : null;
   const shown = tried?.key === tryKey(draft) ? tried.answer : null;
@@ -102,7 +103,7 @@ export function JudgeForm({ go, admin }: { go: Go; admin: boolean }) {
     <div className="ag-page">
       <div className="ag-bar">
         <div className="ag-title">
-          <button type="button" className="ag-back" onClick={() => go('/agents/judges')}>← Judges</button>
+          {back}
           <h1>New judge</h1>
         </div>
         <div className="ag-tools"><button type="button" aria-haspopup="dialog" onClick={() => setShowSql(true)}>SQL</button></div>

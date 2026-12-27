@@ -17,10 +17,10 @@ export function TrainingPreview({ lines, format = 'training', redacted = false }
   if (format === 'dpo') {
     return (
       <section className="ag-stmt train-preview" aria-label="Preview">
-        <h4>
+        <h3>
           <span>Preview</span><span className="muted">Paired chosen vs rejected continuations · up to 3 task pairs</span>
           <button type="button" className="ov-link" onClick={() => setRaw(!raw)}>{raw ? 'Show pairs' : 'Show JSONL'}</button>
-        </h4>
+        </h3>
         {raw ? <pre className="sql ag-preview" tabIndex={0}>{previewText(lines)}</pre> : (
           <div className="ag-preview train-parts" tabIndex={0}>
             {lines.map((line) => (
@@ -49,10 +49,10 @@ export function TrainingPreview({ lines, format = 'training', redacted = false }
   }
 
   return <section className="ag-stmt train-preview" aria-label="Preview">
-    <h4>
+    <h3>
       <span>Preview</span><span className="muted">First 6 messages per part · up to 3 sessions</span>
       <button type="button" className="ov-link" onClick={() => setRaw(!raw)}>{raw ? 'Show messages' : 'Show JSONL'}</button>
-    </h4>
+    </h3>
     {raw ? <pre className="sql ag-preview" tabIndex={0}>{previewText(lines)}</pre> :
       <div className="ag-preview train-parts" tabIndex={0}>
         {lines.map((line) => {

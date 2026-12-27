@@ -105,7 +105,7 @@ export function ExportDialog({ def, state, now, trainingOnly, onClose }: Props) 
         <>
           {isDataset && Array.isArray(size.preview) ? <TrainingPreview lines={size.preview} format={format} redacted={redact} /> :
             <section className="ag-stmt" aria-label="Preview">
-              <h4><span>Preview</span><span className="muted">Showing the start of the file with long values shortened</span></h4>
+              <h3><span>Preview</span><span className="muted">Showing the start of the file with long values shortened</span></h3>
               <pre className="sql ag-preview" tabIndex={0}>{previewText(size.preview)}</pre>
             </section>}
           <button type="button" className="ag-fold" aria-expanded={showSql} onClick={() => setShowSql(!showSql)}>

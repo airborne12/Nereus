@@ -26,7 +26,7 @@ function SessionLink({ traceId, range, onNavigate }: { traceId: string; range: a
   const p = new URLSearchParams({ session: s.sessionId, from: String(dorisTimeToMs(s.started) - 60_000), to: String(dorisTimeToMs(s.ended) + 60_000), at: String(dorisTimeToMs(s.at)) });
   return (
     <div className="session-link" role="note">
-      <Icon name="laptop" size={13} /> Started by a request in a browser session{s.user ? ` of ${s.user}` : ''}.
+      <Icon name="laptop" /> Started by a request in a browser session{s.user ? ` of ${s.user}` : ''}.
       <button type="button" className="link" onClick={() => onNavigate(`/sessions?${p}`)}>Open session replay</button>
     </div>
   );
@@ -44,11 +44,11 @@ const GROUP_TITLES: Record<string, string> = {
 function ValueActions({ f, actions }: { f: FieldValue; actions: PanelActions }) {
   return (
     <span className="kv-actions">
-      <button type="button" title="Add to Filters" aria-label={`Filter ${f.field}`} onClick={() => actions.onFilter(f.field, f.value, 'include')}><Icon name="plus" size={12} /></button>
-      <button type="button" title="Exclude this value" aria-label={`Exclude ${f.field}`} onClick={() => actions.onFilter(f.field, f.value, 'exclude')}><Icon name="minus" size={12} /></button>
-      <button type="button" title="Search for this value only" aria-label={`Search ${f.field}`} onClick={() => actions.onSearchValue(f.field, f.value)}><Icon name="search" size={12} /></button>
-      <button type="button" title={`Add ${f.field} column to results table`} aria-label={`Add column ${f.field}`} onClick={() => actions.onAddColumn(f.field)}><Icon name="columns" size={12} /></button>
-      <CopyButton title="Copy value" aria-label={`Copy ${f.field}`} text={f.value}><Icon name="copy" size={12} /></CopyButton>
+      <button type="button" title="Add to Filters" aria-label={`Filter ${f.field}`} onClick={() => actions.onFilter(f.field, f.value, 'include')}><Icon name="plus" /></button>
+      <button type="button" title="Exclude this value" aria-label={`Exclude ${f.field}`} onClick={() => actions.onFilter(f.field, f.value, 'exclude')}><Icon name="minus" /></button>
+      <button type="button" title="Search for this value only" aria-label={`Search ${f.field}`} onClick={() => actions.onSearchValue(f.field, f.value)}><Icon name="search" /></button>
+      <button type="button" title={`Add ${f.field} column to results table`} aria-label={`Add column ${f.field}`} onClick={() => actions.onAddColumn(f.field)}><Icon name="columns" /></button>
+      <CopyButton title="Copy value" aria-label={`Copy ${f.field}`} text={f.value}><Icon name="copy" /></CopyButton>
     </span>
   );
 }
@@ -76,7 +76,7 @@ function Overview({ row, actions }: { row: Row; actions: PanelActions }) {
       {groups.map((g) => (
         <section key={g} className="accordion">
           <button type="button" className="acc-head" aria-expanded={!closed[g]} onClick={() => setClosed({ ...closed, [g]: !closed[g] })}>
-            <Icon name={closed[g] ? 'chevron-right' : 'chevron-down'} size={12} />{GROUP_TITLES[g] ?? g}
+            <Icon name={closed[g] ? 'chevron-right' : 'chevron-down'} />{GROUP_TITLES[g] ?? g}
           </button>
           {!closed[g] && <KeyValues fields={fields.filter((f) => f.group === g)} actions={actions} />}
         </section>
@@ -147,7 +147,7 @@ function TraceTab({ traceId, around, focusSpan, actions }: { traceId: string; ar
   const { rows, totalMs } = useMemo(() => waterfall(spans ?? [], dorisTimeToMs), [spans]);
   const start = rows.length ? dorisTimeToMs(rows[0]!.span.timestamp) - rows[0]!.offsetMs : 0;
   const services = [...new Set(rows.map((r) => r.span.service_name))];
-  const color = (svc: string) => `var(--series-${(services.indexOf(svc) % 8) + 1})`;
+  const color = (svc: string) => `var(--color-series-${(services.indexOf(svc) % 8) + 1})`;
   const errors = rows.filter((r) => isError(r.span.status_code)).length;
   const pct = (ms: number) => `${(ms / (totalMs || 1)) * 100}%`;
 
@@ -173,9 +173,9 @@ function TraceTab({ traceId, around, focusSpan, actions }: { traceId: string; ar
             show.spans && (
               <div key={r.span.span_id} className={`wf-row${picked?.span_id === r.span.span_id && !('body' in (picked ?? {})) ? ' selected' : ''}`}
                 data-span={r.span.span_id} onClick={() => { setPicked(r.span as unknown as Row); setDetailTab('overview'); }}>
-                <div className="wf-name" style={{ paddingLeft: 8 + r.depth * 14 }}>
+                <div className="wf-name" style={{ paddingLeft: `calc(var(--spacing-03) + ${r.depth} * var(--spacing-05))` }}>
                   {isError(r.span.status_code) && <span className="lvl-error">●</span>}
-                  <span className="wf-svc" style={{ color: color(r.span.service_name) }}>{r.span.service_name}</span> {r.span.span_name}
+                  <span className="wf-svc"><i style={{ background: color(r.span.service_name) }} />{r.span.service_name}</span> {r.span.span_name}
                 </div>
                 <div className="wf-track">
                   <div className={`wf-bar${isError(r.span.status_code) ? ' err' : ''}`} style={{
@@ -189,7 +189,7 @@ function TraceTab({ traceId, around, focusSpan, actions }: { traceId: string; ar
             ...spanLogs.map((l, i) => (
               <div key={`${r.span.span_id}-log-${i}`} className={`wf-row wf-log${picked === l ? ' selected' : ''}`} data-log={r.span.span_id}
                 onClick={() => { setPicked(l); setDetailTab('overview'); }}>
-                <div className="wf-name" style={{ paddingLeft: 8 + (r.depth + 1) * 14 }}>
+                <div className="wf-name" style={{ paddingLeft: `calc(var(--spacing-03) + ${r.depth + 1} * var(--spacing-05))` }}>
                   <span className={levelClass(l.severity_text)}>{l.severity_text}</span> <span className="mono">{l.body}</span>
                 </div>
                 <div className="wf-track">
@@ -205,7 +205,7 @@ function TraceTab({ traceId, around, focusSpan, actions }: { traceId: string; ar
           <div className="span-detail-head">
             <strong>{'body' in picked ? 'Log' : `${String(picked.service_name)} · ${String(picked.span_name)}`}</strong>
             <span className="grow" />
-            <button type="button" className="icon-btn" aria-label="Close span details" onClick={() => setPicked(null)}><Icon name="close" size={12} /></button>
+            <button type="button" className="icon-btn" aria-label="Close span details" onClick={() => setPicked(null)}><Icon name="close" /></button>
           </div>
           <Tabs tabs={[['overview', 'Overview'], ['columns', 'Column Values']]} active={detailTab} onChange={setDetailTab} />
           {detailTab === 'overview' ? <Overview row={picked} actions={actions} /> : <ColumnValues row={picked} actions={actions} />}
@@ -344,8 +344,8 @@ export function RowSidePanel({ source, row, actions, onClose, onOpenRow }: Props
         </div>
         <span className="grow" />
         <button type="button" className="icon-btn" aria-label={full ? 'Collapse panel width' : 'Expand panel width'} title={full ? 'Collapse panel width' : 'Expand panel width'}
-          onClick={() => setFull(!full)}><Icon name="maximize" size={14} /></button>
-        <button type="button" className="icon-btn" aria-label="Close" title="Close (Esc)" onClick={onClose}><Icon name="close" size={14} /></button>
+          onClick={() => setFull(!full)}><Icon name="maximize" /></button>
+        <button type="button" className="icon-btn" aria-label="Close" title="Close (Esc)" onClick={onClose}><Icon name="close" /></button>
       </div>
       <div className="drawer-title mono">{source === 'logs' ? String(row.body ?? '') : String(row.span_name ?? '')}</div>
       <Tabs tabs={tabs} active={tab} onChange={setTab} />

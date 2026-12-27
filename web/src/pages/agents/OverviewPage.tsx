@@ -70,7 +70,7 @@ export function OverviewPage({ search, go, admin }: { search: string; go: Go; ad
               </button>
             )}
             <RangePicker key={JSON.stringify(range)} range={range} onChange={setRange} />
-            <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setDialog('import')}><Icon name="upload" />Import</button>
+            <button type="button" className="btn" title="Import" aria-haspopup="dialog" onClick={() => setDialog('import')}><Icon name="upload" /><span>Import</span></button>
             <button type="button" className="btn" aria-label="Refresh" title="Refresh" onClick={() => setNow(Date.now())}><Icon name="refresh" /></button>
             <button type="button" className="btn" disabled={!data} onClick={() => setDialog('sql')}><Icon name="code" />SQL</button>
           </div>
@@ -179,10 +179,10 @@ export function OverviewPage({ search, go, admin }: { search: string; go: Go; ad
                   <div className="ov-segment" role="group" aria-label="Automated triage filter">
                     <button type="button" aria-pressed={view === 'all'} onClick={() => change({ view: 'all' })}>All tasks</button>
                     <button type="button" aria-pressed={view === 'suspect'} onClick={() => change({ view: 'suspect' })}>
-                      Suspect & regressions <b>{num(queue.counts.suspect)}</b>
+                      Suspect <span>& regressions </span><b>{num(queue.counts.suspect)}</b>
                     </button>
                     <button type="button" aria-pressed={view === 'clean'} onClick={() => change({ view: 'clean' })}>
-                      Clean & verified <b>{num(queue.counts.clean)}</b>
+                      Clean <span>& verified </span><b>{num(queue.counts.clean)}</b>
                     </button>
                   </div>
                   {(view === 'all' || view === 'pending' || view === 'suspect') && (

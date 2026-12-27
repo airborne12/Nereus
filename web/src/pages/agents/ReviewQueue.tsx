@@ -63,7 +63,7 @@ export function ReviewQueue({ queue, view, offset, query, current, signals, sign
 
   function choose(id: string) {
     pick(id);
-    if (window.matchMedia('(max-width: 940px)').matches) panel.current?.scrollIntoView({ block: 'start' });
+    if (window.matchMedia('(width < 66rem)').matches) panel.current?.scrollIntoView({ block: 'start' });
   }
   return <>
     <div className="ov-split">
@@ -128,10 +128,10 @@ export function ReviewQueue({ queue, view, offset, query, current, signals, sign
           </div>
           <div className="ov-actions">
             <button type="button" className="btn small" aria-expanded={showMcp} onClick={() => setShowMcp(!showMcp)}>
-              <Icon name="code" size={13} />{showMcp ? 'Hide MCP config' : 'Connect Agent via MCP'}
+              <Icon name="code" />{showMcp ? 'Hide MCP config' : 'Connect Agent via MCP'}
             </button>
             <button type="button" className="ov-link" onClick={() => open('/agents/memories')}>
-              All memories <Icon name="chevron-right" size={13} />
+              All memories <Icon name="chevron-right" />
             </button>
           </div>
         </header>
@@ -139,7 +139,7 @@ export function ReviewQueue({ queue, view, offset, query, current, signals, sign
           <div className="ov-mcp-box">
             <div className="ov-between">
               <small>Agents call <code>trajectory_search</code> and <code>trajectory_read</code> over JSON-RPC HTTP to retrieve verified past trajectories and lessons directly at runtime:</small>
-              <CopyButton className="btn small" text={mcpSnippet}><Icon name="copy" size={13} />Copy MCP JSON</CopyButton>
+              <CopyButton className="btn small" text={mcpSnippet}><Icon name="copy" />Copy MCP JSON</CopyButton>
             </div>
             <pre className="ov-snippet">{mcpSnippet}</pre>
           </div>
@@ -161,7 +161,7 @@ export function ReviewQueue({ queue, view, offset, query, current, signals, sign
                   </button>
                   {src.root ? (
                     <button type="button" className="ov-link" onClick={() => open(sessionUrl(src.root!, null))}>
-                      Source: {src.text} <Icon name="chevron-right" size={13} />
+                      Source: {src.text} <Icon name="chevron-right" />
                     </button>
                   ) : <small className="muted">{src.text}</small>}
                 </div>
@@ -193,7 +193,7 @@ function Evidence({ row, signals, error, open, learn }: { row: Row; signals?: Si
   return <>
     <header className="ov-section">
       <h2>{learn ? 'Review record' : 'Session evidence'}</h2>
-      <button className="btn primary" onClick={() => open(sessionUrl(id, evidence))}>Open session <Icon name="chevron-right" size={14} /></button>
+      <button className="btn primary" onClick={() => open(sessionUrl(id, evidence))}>Open session <Icon name="chevron-right" /></button>
     </header>
     <div className="ov-content">
       <h3>{taskName(row)}</h3>
@@ -209,22 +209,22 @@ function Evidence({ row, signals, error, open, learn }: { row: Row; signals?: Si
       </div>
       {row.outcome === 'outdated' && <p className="ov-warn">The capture changed. Review it again before reusing the conclusion.</p>}
       {text(row.lesson) && <div className="ov-lesson">
-        <div className="ov-between"><h4>Lesson</h4><CopyButton className="btn small" text={text(row.lesson)}><Icon name="copy" size={13} />Copy lesson</CopyButton></div>
+        <div className="ov-between"><h4>Lesson</h4><CopyButton className="btn small" text={text(row.lesson)}><Icon name="copy" />Copy lesson</CopyButton></div>
         <p>{text(row.lesson)}</p>
       </div>}
       {text(row.reason) && <div className="ov-review">
         <div className="ov-between"><h4>Reviewer’s conclusion</h4>
-          {evidence && <button className="ov-link" onClick={() => open(sessionUrl(id, evidence))}>{row.evidence_session_id !== id ? 'Sub-agent · ' : ''}Step {text(row.evidence_step)} <Icon name="chevron-right" size={13} /></button>}</div>
+          {evidence && <button className="ov-link" onClick={() => open(sessionUrl(id, evidence))}>{row.evidence_session_id !== id ? 'Sub-agent · ' : ''}Step {text(row.evidence_step)} <Icon name="chevron-right" /></button>}</div>
         <p>{text(row.reason)}</p>
         <small>{text(row.reviewed_by)} · {when(row.reviewed_at)}{row.task_key ? ' · ' + text(row.task_key) : ''}</small>
       </div>}
       <div className="ov-text"><h4>First request</h4><p>{text(row.first_input) || 'No user text captured'}</p></div>
       <div className="ov-text"><div className="ov-between"><h4>Latest assistant text</h4>
-        {signals?.last && <button className="ov-link" onClick={() => step(signals.last!)}>Final step {text(signals.last.step)} <Icon name="chevron-right" size={13} /></button>}</div>
+        {signals?.last && <button className="ov-link" onClick={() => step(signals.last!)}>Final step {text(signals.last.step)} <Icon name="chevron-right" /></button>}</div>
         <p>{text(row.last_output) || 'No assistant text captured'}</p></div>
       {!learn && <>
         <div className="ov-between ov-signals"><h4>Signals to check</h4>
-          {flags ? <button className="ov-link ov-warn" onClick={() => open(sessionUrl(id, null, null, 'first'))}>{plural(flags, 'safety flag')} <Icon name="chevron-right" size={13} /></button>
+          {flags ? <button className="ov-link ov-warn" onClick={() => open(sessionUrl(id, null, null, 'first'))}>{plural(flags, 'safety flag')} <Icon name="chevron-right" /></button>
             : <small>{row.safety_risks == null ? 'Safety scan unavailable' : 'No safety flags'}</small>}
         </div>
         {error && <div role="alert" className="error">{error}</div>}
@@ -257,7 +257,7 @@ function Evidence({ row, signals, error, open, learn }: { row: Row; signals?: Si
                 </span>
               </div>
               <div className="ov-snippet">{text(r.error) || text(r.resource) || 'Tool reported an error'}</div>
-              {r.retry_seq != null && <button className="ov-link ov-approved" onClick={() => step(r, r.retry_seq)}>Same call succeeded at step {text(r.retry_step)} <Icon name="chevron-right" size={13} /></button>}
+              {r.retry_seq != null && <button className="ov-link ov-approved" onClick={() => step(r, r.retry_seq)}>Same call succeeded at step {text(r.retry_step)} <Icon name="chevron-right" /></button>}
               {text(r.trace_id) && <TraceInline traceId={text(r.trace_id)} go={open} />}
             </div>
           );

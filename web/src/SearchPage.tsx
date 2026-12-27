@@ -10,6 +10,7 @@ import { ResultsTable } from './components/ResultsTable.tsx';
 import { RowSidePanel } from './components/RowSidePanel.tsx';
 import { SaveSearchModal, SavedSearchBar, type SearchFields } from './components/SavedSearchBar.tsx';
 import { TimePicker } from './components/TimePicker.tsx';
+import { seriesColor } from './lib/colors.ts';
 import { toCsv } from './lib/csv.ts';
 import { quoteValue, replaceField } from './lib/filters.ts';
 import { loadHistory, rememberQuery } from './lib/history.ts';
@@ -27,13 +28,13 @@ const MAX_GROUPS = 10;
 const LIVE_INTERVALS = [1, 2, 4, 10, 30];
 
 const LOG_SERIES = [
-  { name: 'DEBUG', color: 'var(--lvl-debug)' }, { name: 'INFO', color: 'var(--lvl-info)' },
-  { name: 'WARN', color: 'var(--lvl-warn)' }, { name: 'ERROR', color: 'var(--lvl-error)' },
+  { name: 'DEBUG', color: 'var(--color-border-strong)' }, { name: 'INFO', color: 'var(--color-info)' },
+  { name: 'WARN', color: 'var(--color-warning-mark)' }, { name: 'ERROR', color: 'var(--color-danger)' },
 ];
 const TRACE_SERIES = [
-  { name: 'STATUS_CODE_UNSET', label: 'Unset', color: 'var(--lvl-info)' },
-  { name: 'STATUS_CODE_OK', label: 'Ok', color: 'var(--lvl-debug)' },
-  { name: 'STATUS_CODE_ERROR', label: 'Error', color: 'var(--lvl-error)' },
+  { name: 'STATUS_CODE_UNSET', label: 'Unset', color: 'var(--color-info)' },
+  { name: 'STATUS_CODE_OK', label: 'Ok', color: 'var(--color-border-strong)' },
+  { name: 'STATUS_CODE_ERROR', label: 'Error', color: 'var(--color-danger)' },
 ];
 
 function useUrlState(): [SearchState, (s: SearchState, replace?: boolean) => void] {
@@ -62,7 +63,7 @@ function FilterPills({ filters, onChange }: { filters: Filter[]; onChange: (f: F
             <span className="pill-field">{f.field}</span> {f.exclude ? '≠' : '='} {f.values.join(', ')}
           </button>
           <button type="button" className="pill-x" aria-label={`Remove filter ${f.field}`} onClick={() => onChange(filters.filter((x) => x !== f))}>
-            <Icon name="close" size={10} />
+            <Icon name="close" />
           </button>
         </span>
       ))}
@@ -259,8 +260,8 @@ export function SearchPage({ go: navigate, onChanged }: { go: (url: string) => v
     for (const b of hist.buckets) sums.set(b.g ?? '', (sums.get(b.g ?? '') ?? 0) + Number(b.n));
     // Biggest at the bottom; "(other)" last, in grey.
     const names = [...sums].filter(([g]) => g !== '(other)').sort((a, b) => b[1] - a[1]).map(([g]) => g);
-    return [...names.map((g, i) => ({ name: g, label: g || '(empty)', color: `var(--series-${(i % 8) + 1})` })),
-      ...(sums.has('(other)') ? [{ name: '(other)', color: 'var(--text-3)' }] : [])];
+    return [...names.map((g, i) => ({ name: g, label: g || '(empty)', color: seriesColor(g, i) })),
+      ...(sums.has('(other)') ? [{ name: '(other)', color: 'var(--color-border-strong)' }] : [])];
   }, [hist.buckets, state.groupBy, state.source]);
   const downloadCsv = () => {
     const url = URL.createObjectURL(new Blob([toCsv(columns, shownRows)], { type: 'text/csv' }));
@@ -285,6 +286,7 @@ export function SearchPage({ go: navigate, onChanged }: { go: (url: string) => v
 
   return (
     <div className="search-page">
+      <h1 className="sr-only">Search</h1>
       {saved && (
         <SavedSearchBar search={saved} dirty={savedDirty} fields={fields} go={navigate}
           onUpdated={(s) => { setSaved(s); onChanged(); }}
@@ -312,7 +314,7 @@ export function SearchPage({ go: navigate, onChanged }: { go: (url: string) => v
             <input aria-label="ORDER BY" className="mono" value={draft.orderBy} placeholder="timestamp DESC"
               onChange={(e) => setDraft({ ...draft, orderBy: e.target.value })} />
           </label>
-          {!saved && <button type="button" className="btn" onClick={() => setSaving(true)}><Icon name="floppy" size={12} /> Save</button>}
+          {!saved && <button type="button" className="btn" onClick={() => setSaving(true)}><Icon name="floppy" /> Save</button>}
         </div>
         <div className="row">
           <div className="where grow" ref={whereBox}>
@@ -333,7 +335,7 @@ export function SearchPage({ go: navigate, onChanged }: { go: (url: string) => v
               {LIVE_INTERVALS.map((s) => <option key={s} value={s}>{s}s</option>)}
             </select>
           )}
-          <button type="submit" className={`btn run${dirty ? ' primary' : ''}`}><Icon name="play" size={12} /> Run</button>
+          <button type="submit" className={`btn run${dirty ? ' primary' : ''}`}><Icon name="play" /> Run</button>
         </div>
         <FilterPills filters={state.filters} onChange={(filters) => go({ filters })} />
       </form>
@@ -350,10 +352,10 @@ export function SearchPage({ go: navigate, onChanged }: { go: (url: string) => v
         )}
         <main className="results-area">
           <div className="stats">
-            {!showFilters && <button type="button" className="icon-btn" title="Show filters" aria-label="Show filters" onClick={() => setShowFilters(true)}><Icon name="filter" size={14} /></button>}
+            {!showFilters && <button type="button" className="icon-btn" title="Show filters" aria-label="Show filters" onClick={() => setShowFilters(true)}><Icon name="filter" /></button>}
             <strong className="count">{loading ? 'Searching…' : `${total.toLocaleString()} results`}</strong>
             <span className="grow" />
-            {live && paused && <button type="button" className="btn small" onClick={() => setPaused(false)}><Icon name="bolt" size={12} /> Resume Live Tail</button>}
+            {live && paused && <button type="button" className="btn small" onClick={() => setPaused(false)}><Icon name="bolt" /> Resume Live Tail</button>}
             {live && !paused && <span className="live-on"><span className="live-dot" /> Live</span>}
             {elapsed !== null && <span className="muted small">Elapsed Time: {elapsed} ms</span>}
             <GroupByInput value={state.groupBy} placeholder={state.source === 'logs' ? 'severity_text' : 'status_code'} onChange={(groupBy) => go({ groupBy })} />
@@ -361,9 +363,9 @@ export function SearchPage({ go: navigate, onChanged }: { go: (url: string) => v
               <button type="button" className={`btn small${state.denoise ? ' on' : ''}`} aria-pressed={state.denoise}
                 title="Hide the most common log patterns" onClick={() => go({ denoise: !state.denoise })}>Denoise</button>
             )}
-            <button type="button" className="icon-btn" title="Download CSV" aria-label="Download CSV" disabled={shownRows.length === 0} onClick={downloadCsv}><Icon name="download" size={14} /></button>
-            <button type="button" className={`icon-btn${wrap ? ' on' : ''}`} title={wrap ? 'Disable Wrap Lines' : 'Enable Wrap Lines'} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><Icon name="wrap" size={14} /></button>
-            <button type="button" className="icon-btn" title="Show Generated SQL" aria-label="Show Generated SQL" onClick={() => setShowSql(true)}><Icon name="code" size={14} /></button>
+            <button type="button" className="icon-btn" title="Download CSV" aria-label="Download CSV" disabled={shownRows.length === 0} onClick={downloadCsv}><Icon name="download" /></button>
+            <button type="button" className={`icon-btn${wrap ? ' on' : ''}`} title={wrap ? 'Disable Wrap Lines' : 'Enable Wrap Lines'} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><Icon name="wrap" /></button>
+            <button type="button" className="icon-btn" title="Show Generated SQL" aria-label="Show Generated SQL" onClick={() => setShowSql(true)}><Icon name="code" /></button>
           </div>
           {error && <div className="error" role="alert">{error}</div>}
           {!error && warnings.map((w) => (
@@ -400,10 +402,10 @@ export function SearchPage({ go: navigate, onChanged }: { go: (url: string) => v
       {showSql && (
         <div className="modal-back" onClick={() => setShowSql(false)}>
           <div className="modal" role="dialog" aria-label="Generated SQL" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head"><strong>Generated SQL</strong><span className="grow" />
-              <button type="button" className="icon-btn" aria-label="Close" onClick={() => setShowSql(false)}><Icon name="close" size={14} /></button></div>
-            <h4>Results</h4><pre className="sql">{sql.search}</pre>
-            <h4>Timeline</h4><pre className="sql">{sql.histogram}</pre>
+            <div className="modal-head"><h2>Generated SQL</h2><span className="grow" />
+              <button type="button" className="icon-btn" aria-label="Close" onClick={() => setShowSql(false)}><Icon name="close" /></button></div>
+            <h3>Results</h3><pre className="sql">{sql.search}</pre>
+            <h3>Timeline</h3><pre className="sql">{sql.histogram}</pre>
           </div>
         </div>
       )}

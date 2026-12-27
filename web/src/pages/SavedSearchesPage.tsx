@@ -47,7 +47,7 @@ export function SavedSearchesPage({ go, onChanged }: { go: (url: string) => void
           </tbody>
         </table>
       )}
-      <p className="muted small"><Icon name="floppy" size={12} /> Saved searches are shared with the team; stars are yours.</p>
+      <p className="muted small"><Icon name="floppy" /> Saved searches are shared with the team; stars are yours.</p>
     </div>
   );
 }

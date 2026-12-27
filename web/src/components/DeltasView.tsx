@@ -81,7 +81,7 @@ export function DeltasView({ spec, onFilter }: { spec: api.Spec; onFilter: (fiel
             ))}
             {cells.map((c) => (
               <rect key={`${c.t}-${c.b}`} x={x(c.t)} y={y(c.b)} width={Math.max(1, (step * 1000 / span) * pw - 1)} height={rowH - 1}
-                fill="var(--accent)" fillOpacity={0.12 + 0.88 * Math.log(1 + c.n) / Math.log(1 + bands.max)}>
+                fill="var(--color-series-1)" fillOpacity={0.12 + 0.88 * Math.log(1 + c.n) / Math.log(1 + bands.max)}>
                 <title>{`${when(c.t, span)} ${formatDuration(bandLow(c.b))}–${formatDuration(bandLow(c.b + 1))}: ${c.n} spans`}</title>
               </rect>
             ))}
@@ -97,7 +97,7 @@ export function DeltasView({ spec, onFilter }: { spec: api.Spec; onFilter: (fiel
       {sel && (
         <div className="deltas-head small">
           Selection: {formatDuration(bandLow(sel.bLo))}–{formatDuration(bandLow(sel.bHi + 1))}, {when(sel.from, span)} – {when(sel.to, span)}
-          <span className="legend"><span><i style={{ background: 'var(--accent)' }} />Selection</span><span><i style={{ background: 'var(--text-3)' }} />Background (all spans)</span></span>
+          <span className="legend"><span><i style={{ background: 'var(--color-series-1)' }} />Selection</span><span><i style={{ background: 'var(--color-border-strong)' }} />Background (all spans)</span></span>
           <button type="button" className="link small" onClick={() => setSel(null)}>Clear selection</button>
         </div>
       )}

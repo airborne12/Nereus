@@ -59,10 +59,10 @@ function FacetGroup({ spec, facet, filter, sampled, open, onOpen, onToggle, onCl
     <section className={`facet${active ? ' has-filter' : ''}`} aria-label={facet.field}>
       <div className="facet-head">
         <button type="button" className="facet-title" aria-expanded={open} onClick={onOpen}>
-          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+          <Icon name={open ? 'chevron-down' : 'chevron-right'} />
           <span title={facet.field}>{facet.field}</span>
         </button>
-        {active && <button type="button" className="icon-btn" title="Clear Filters" aria-label={`Clear ${facet.field} filters`} onClick={onClear}><Icon name="close" size={12} /></button>}
+        {active && <button type="button" className="icon-btn" title="Clear Filters" aria-label={`Clear ${facet.field} filters`} onClick={onClear}><Icon name="close" /></button>}
       </div>
       {open && (
         <div className="facet-body">
@@ -115,7 +115,7 @@ export function FilterPanel(p: Props) {
       <div className="filters-head">
         <strong>Analysis Mode</strong>
         <span className="grow" />
-        <button type="button" className="icon-btn" title="Hide filters" aria-label="Hide filters" onClick={p.onHide}><Icon name="collapse" size={14} /></button>
+        <button type="button" className="icon-btn" title="Hide filters" aria-label="Hide filters" onClick={p.onHide}><Icon name="collapse" /></button>
       </div>
       <div className="mode-tabs" role="tablist" aria-label="Analysis Mode">
         <button type="button" role="tab" aria-selected={p.tab === 'results'} onClick={() => p.onTab('results')}>Results Table</button>

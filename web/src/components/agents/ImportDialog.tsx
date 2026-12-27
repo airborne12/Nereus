@@ -20,7 +20,7 @@ function CopySnippet({ label, code }: { label: string; code: string }) {
   return (
     <div className="imp-snippet">
       <div className="ov-between">
-        <strong>{label}</strong>
+        <h3>{label}</h3>
         <button
           type="button"
           className="btn small"
@@ -175,15 +175,15 @@ export function ImportDialog({ admin, go, onImported, onClose }: Props) {
 
   return (
     <Modal title="Import trajectories & memories" onClose={onClose} wide>
-      <div className="imp-tabs" role="tablist" aria-label="Import method">
+      <div className="tabs imp-tabs" role="tablist" aria-label="Import method">
         <button type="button" role="tab" aria-selected={tab === 'upload'} onClick={() => setTab('upload')}>
-          Upload files (.jsonl / .json)
+          Upload files
         </button>
         <button type="button" role="tab" aria-selected={tab === 'cli'} onClick={() => setTab('cli')}>
-          Local CLI &amp; Live Watch
+          Local CLI
         </button>
         <button type="button" role="tab" aria-selected={tab === 'sdk'} onClick={() => setTab('sdk')}>
-          Production HTTP / OTel Push
+          HTTP API
         </button>
       </div>
 
@@ -247,7 +247,7 @@ export function ImportDialog({ admin, go, onImported, onClose }: Props) {
           {bundles.length > 0 && (
             <div className="imp-queue" aria-label="Queued transcripts">
               <div className="ov-between">
-                <strong>Ready to import ({plural(bundles.length, 'session tree')})</strong>
+                <h3>Ready to import ({plural(bundles.length, 'session tree')})</h3>
                 <button type="button" className="ov-link" onClick={() => setBundles([])}>Clear queue</button>
               </div>
               <ul>
@@ -265,8 +265,8 @@ export function ImportDialog({ admin, go, onImported, onClose }: Props) {
           )}
 
           {results.length > 0 && (
-            <div className="imp-results" role="region" aria-label="Imported sessions">
-              <strong>Imported in this session ({results.length})</strong>
+            <div role="region" aria-label="Imported sessions">
+              <h3>Imported in this session ({results.length})</h3>
               <table className="imp-table">
                 <thead>
                   <tr>
@@ -286,7 +286,7 @@ export function ImportDialog({ admin, go, onImported, onClose }: Props) {
                       </td>
                       <td><code>{r.runtime || r.format}</code></td>
                       <td>
-                        {plural(r.branches, 'branch')} · {plural(r.events, 'event')} · {plural(r.messages, 'message')}
+                        {plural(r.branches, 'branch')} · {plural(r.events, 'event')} · {plural(r.messages, 'message')}{' '}
                         {(r.clientRedactions + (r.redactions ?? 0)) > 0 && (
                           <span className="ag-pill ok">Scrubbed {r.clientRedactions + (r.redactions ?? 0)}</span>
                         )}
@@ -326,7 +326,7 @@ export function ImportDialog({ admin, go, onImported, onClose }: Props) {
         <div className="imp-panel">
           <div className="ov-between imp-keybar">
             <div>
-              <strong>Zero-dependency shipper CLI (<code>nereus-ship.mjs</code>)</strong>
+              <h3>Zero-dependency shipper CLI (<code>nereus-ship.mjs</code>)</h3>
               <p className="muted small">
                 Syncs <code>~/.claude/projects</code>, <code>~/.codex/sessions</code>, <code>~/.gemini</code> and agent memories over HTTP using pre-flight cursor checks (no direct Doris/Postgres ports required).
               </p>
@@ -338,7 +338,7 @@ export function ImportDialog({ admin, go, onImported, onClose }: Props) {
             )}
           </div>
           {liveKey && (
-            <div className="ag-notice">
+            <div className="imp-key">
               Ingestion key created and filled into the commands below: <code>{liveKey}</code> (copy now; write-only token).
             </div>
           )}
@@ -355,7 +355,7 @@ export function ImportDialog({ admin, go, onImported, onClose }: Props) {
         <div className="imp-panel">
           <div className="ov-between imp-keybar">
             <div>
-              <strong>Stream from custom Python / TypeScript / LangGraph agents</strong>
+              <h3>Stream from custom Python / TypeScript / LangGraph agents</h3>
               <p className="muted small">
                 POST <code>/api/ingest/agents</code> accepts ChatML/OpenAI messages or Nereus Neutral trees. Attach <code>trace_id</code> to correlate tool calls with backend <code>otel_traces</code> and <code>otel_logs</code> in the same Doris database.
               </p>

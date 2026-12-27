@@ -241,6 +241,7 @@ function IngestKeys() {
 export function SettingsPage({ me }: { me: api.User }) {
   return (
     <div className="settings">
+      <h1>Team settings</h1>
       <ApiKeys />
       {me.role === 'admin' && <Webhooks />}
       {me.role === 'admin' && <IngestKeys />}

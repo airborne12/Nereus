@@ -1,0 +1,86 @@
+/* What every page starts from: no browser spacing, one type for text, one focus ring. */
+@import "./tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+:where(h1, h2, h3, h4, p, ul, ol, dl, dd, figure, fieldset, pre) {
+  margin: 0;
+}
+
+:where(ul, ol, fieldset, legend, th, td, button) {
+  padding: 0;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: var(--type-body-compact);
+}
+
+button {
+  color: inherit;
+  font: inherit;
+}
+
+input,
+select,
+textarea {
+  margin: 0;
+  color: inherit;
+  font: var(--control-type);
+}
+
+/* :where() lets any class change these. */
+:where(input, select, textarea) {
+  padding: 0 var(--spacing-03);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+:where(textarea) {
+  padding-block: var(--spacing-03);
+}
+
+:where(input:is([type="checkbox"], [type="radio"])) {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  accent-color: var(--color-action);
+}
+
+code,
+pre,
+kbd {
+  font: var(--type-code);
+}
+
+small {
+  font: var(--type-label);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+/* A heading for screen readers on pages that have no room for a visible one. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -18,12 +18,12 @@ function History({ alertId }: { alertId: number }) {
   if (items.length === 0) return <div className="muted small">Not checked yet.</div>;
   return (
     <table className="list inner">
-      <thead><tr><th>Checked</th><th>Value</th><th>State</th><th>Notified</th><th /></tr></thead>
+      <thead><tr><th>Checked</th><th className="num">Value</th><th>State</th><th>Notified</th><th /></tr></thead>
       <tbody>
         {items.slice(0, 20).map((h, i) => (
           <tr key={i}>
             <td title={h.checkedAt}>{new Date(h.checkedAt).toLocaleString()}</td>
-            <td className="mono">{h.value ?? '–'}{h.group !== null && <span className="muted"> ({h.group || '(empty)'})</span>}</td>
+            <td className="num mono">{h.value ?? '–'}{h.group !== null && <span className="muted"> ({h.group || '(empty)'})</span>}</td>
             <td><StateChip state={h.state} /></td>
             <td>{h.notified ? 'yes' : ''}</td>
             <td className="muted small">{h.error ?? ''}</td>
@@ -52,7 +52,7 @@ export function AlertsPage({ go }: { go: (url: string) => void }) {
       {items && items.length === 0 && <div className="empty">No alerts created yet. Open a saved search and press Alerts, or use a dashboard tile's menu, to add one.</div>}
       {items && items.length > 0 && (
         <table className="list">
-          <thead><tr><th>State</th><th>Watches</th><th>Condition</th><th>Notify</th><th>Last check</th><th>Value</th><th /></tr></thead>
+          <thead><tr><th>State</th><th>Watches</th><th>Condition</th><th>Notify</th><th>Last check</th><th className="num">Value</th><th /></tr></thead>
           <tbody>
             {items.map((a) => [
               <tr key={a.id} className="clickable" onClick={() => setOpen(open === a.id ? null : a.id)}>
@@ -63,7 +63,7 @@ export function AlertsPage({ go }: { go: (url: string) => void }) {
                 <td>{alertCondition(a)}</td>
                 <td>{a.webhookName}</td>
                 <td title={a.lastCheckedAt ?? ''}>{timeAgo(a.lastCheckedAt)}</td>
-                <td className="mono">{a.lastValue ?? '–'}{a.lastGroup !== null && <span className="muted"> ({a.lastGroup || '(empty)'})</span>}</td>
+                <td className="num mono">{a.lastValue ?? '–'}{a.lastGroup !== null && <span className="muted"> ({a.lastGroup || '(empty)'})</span>}</td>
                 <td className="muted small">{open === a.id ? 'Hide history' : 'History'}</td>
               </tr>,
               open === a.id && <tr key={`${a.id}-h`} className="expanded"><td colSpan={7}><History alertId={a.id} /></td></tr>,

@@ -116,7 +116,7 @@ test('the drawing starts from another event; its statements are shown', async ()
   assert.ok(await page.locator('.ag-pn.ev').count() >= 1, 'an event that is not a tool call has a dark pill');
   await page.getByRole('button', { name: 'SQL', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  assert.deepEqual(await dialog.locator('.ag-stmt h4 > span').allInnerTexts(), ['Paths', 'Tools']);
+  assert.deepEqual(await dialog.locator('.ag-stmt h3 > span').allInnerTexts(), ['Paths', 'Tools']);
   assert.match(await dialog.locator('.ag-stmt pre').first().innerText(), /lead\(k, 1\) OVER \(PARTITION BY session_id ORDER BY pos\)/);
   await dialog.getByRole('button', { name: 'Close' }).first().click();
   // A range that holds nothing says so.
