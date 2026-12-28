@@ -246,7 +246,33 @@ nereus.flush()
   }
 });
 
-test('SDK bundle tarballs are non-empty gzip archives', () => {
+test('SDK bundle tarballs unpack cleanly via system tar and Python tarfile', async () => {
   assert.ok(NEREUS_JS_TGZ.length > 500 && NEREUS_JS_TGZ[0] === 0x1f && NEREUS_JS_TGZ[1] === 0x8b);
   assert.ok(NEREUS_PYTHON_TGZ.length > 500 && NEREUS_PYTHON_TGZ[0] === 0x1f && NEREUS_PYTHON_TGZ[1] === 0x8b);
+
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'nereus-sdk-tar-'));
+  try {
+    const jsTgz = join(dir, 'nereus-sdk.tgz');
+    const pyTgz = join(dir, 'nereus-python.tar.gz');
+    await writeFile(jsTgz, NEREUS_JS_TGZ);
+    await writeFile(pyTgz, NEREUS_PYTHON_TGZ);
+
+    const jsList = (await exec('tar', ['-tzf', jsTgz])).stdout.trim().split('\n');
+    assert.deepEqual(jsList, ['package/package.json', 'package/index.mjs', 'package/index.d.mts']);
+
+    const pyList = (await exec('tar', ['-tzf', pyTgz])).stdout.trim().split('\n');
+    assert.deepEqual(pyList, ['nereus-0.2.0/pyproject.toml', 'nereus-0.2.0/README.md', 'nereus-0.2.0/nereus/__init__.py']);
+
+    await exec('python3', [
+      '-c',
+      'import sys, tarfile\nfor p in sys.argv[1:]:\n  with tarfile.open(p, "r:gz") as tf:\n    assert len(tf.getmembers()) == 3\n',
+      jsTgz,
+      pyTgz,
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

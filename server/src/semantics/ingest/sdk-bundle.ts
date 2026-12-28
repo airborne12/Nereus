@@ -11,15 +11,19 @@ function readSdk(relPath: string): Buffer {
 
 /** Build a deterministic POSIX USTAR tar.gz archive in memory without external tar binaries. */
 function buildTarGz(entries: readonly { name: string; content: Buffer }[]): Buffer {
+  const mtimeOctal = (1735689600).toString(8).padStart(11, '0') + '\0';
   const blocks: Buffer[] = [];
   for (const entry of entries) {
+    if (Buffer.byteLength(entry.name, 'utf8') > 100) {
+      throw new Error(`tar entry path exceeds 100-byte USTAR limit: ${entry.name}`);
+    }
     const header = Buffer.alloc(512, 0);
     header.write(entry.name, 0, 100, 'utf8');
     header.write('0000644\0', 100, 8, 'ascii');
     header.write('0000000\0', 108, 8, 'ascii');
     header.write('0000000\0', 116, 8, 'ascii');
     header.write(entry.content.length.toString(8).padStart(11, '0') + '\0', 124, 12, 'ascii');
-    header.write('14726880000\0', 136, 12, 'ascii'); // deterministic mtime
+    header.write(mtimeOctal, 136, 12, 'ascii');
     header.fill(0x20, 148, 156); // spaces while computing header checksum
     header.write('0', 156, 1, 'ascii'); // normal file
     header.write('ustar\0', 257, 6, 'ascii');
