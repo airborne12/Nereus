@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const PAGES = [
   '/agents/overview', '/agents/overview?view=lessons', '/agents/overview?view=runtime',
   '/agents/sessions', '/agents/sessions/refund-check', '/agents/sessions/refund-check?view=timeline',
-  '/agents/imports', '/agents/imports?source=cli', '/agents/imports?source=http',
+  '/agents/imports', '/agents/imports?source=otlp', '/agents/imports?source=cli', '/agents/imports?source=upload',
   '/agents/compare?a=invoices-short&b=invoices-ok', '/agents/steps', '/agents/messages', '/agents/risks',
   '/agents/sequences', '/agents/judges', '/agents/judges/new', '/agents/memories',
   '/search?source=logs&t=7d', '/search?source=traces&t=7d', '/search/list', '/chart', '/alerts',

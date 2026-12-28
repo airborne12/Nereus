@@ -105,6 +105,7 @@ const crumbs = (text: string) => pane().locator('.ag-crumbs', { hasText: text })
 const events = async () => (await pane().locator('.ag-rev').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim().replace(/^(T?\d+)(?=[^\d\s])/, '$1 '));
 
 test('Risks is a page under Sessions and lists what the rules found, newest first', async () => {
+  await page.getByRole('navigation').getByRole('button', { name: 'Sessions', exact: true }).click();
   await page.getByRole('navigation').getByRole('button', { name: 'Risks', exact: true }).click();
   await page.waitForURL(`${base}/agents/risks`);
   await page.getByRole('heading', { name: 'Risks', level: 1 }).waitFor();

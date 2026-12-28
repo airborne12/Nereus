@@ -20,7 +20,9 @@ export function importSetup(value: unknown): string | null {
 
 export function importChannel(value: unknown): Channel | null {
   if (value == null) return null;
-  if (value !== 'cli' && value !== 'http' && value !== 'upload') throw new CompileError('Unknown import channel.');
+  if (value !== 'cli' && value !== 'http' && value !== 'upload' && value !== 'sdk' && value !== 'otlp') {
+    throw new CompileError('Unknown import channel.');
+  }
   return value;
 }
 

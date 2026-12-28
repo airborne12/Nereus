@@ -7,10 +7,10 @@ import { CopyButton } from '../../components/CopyButton.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { num, plural, text } from '../../lib/agents/format.ts';
 import { memoryUrl, sourceOf, stateLabel, stateTone } from '../../lib/agents/memories.ts';
-import { evidenceKey, taskName, triageInfo, when } from '../../lib/agents/overview.ts';
+import { diagnosisSummary, evidenceKey, runStatus, taskName, when } from '../../lib/agents/overview.ts';
 import { sessionUrl } from '../../lib/agents/pages.ts';
 import { judgmentLabel, riskKey } from '../../lib/agents/risks.ts';
-import { stepKey } from '../../lib/agents/select.ts';
+import { stepKey, turnKey } from '../../lib/agents/select.ts';
 import { serializeSeqState } from '../../lib/agents/sequences.ts';
 import { DEFAULT_PRESET } from '../../lib/agents/table.ts';
 
@@ -30,17 +30,25 @@ interface Props {
 }
 
 const labels: Record<Filter, string> = {
-  all: 'Review queue',
-  pending: 'Needs review',
-  suspect: 'Suspect & failed tasks',
-  failed: 'Failed tasks',
-  success: 'Successful tasks',
-  clean: 'Clean & verified tasks',
-  flags: 'Sessions with safety flags',
-  errors: 'Sessions with tool errors',
+  all: 'Recent runs',
+  pending: 'Unverified runs',
+  suspect: 'Needs attention',
+  hidden: 'Hidden & sequence risks',
+  context: 'Context & cache signals',
+  failed: 'Confirmed failed runs',
+  success: 'Verified passing runs',
+  clean: 'Clean & SFT-ready runs',
+  flags: 'Runs with safety flags',
+  errors: 'Runs with tool errors',
   lessons: 'Saved lessons',
-  training: 'Approved sessions',
+  training: 'Approved training runs',
 };
+
+function StatusBadge({ row }: { row: Row }) {
+  const s = runStatus(row);
+  const cls = s.tone === 'bad' ? 'is-failed' : s.tone === 'warn' ? 'is-unknown' : s.tone === 'ok' ? 'is-success' : '';
+  return <span className={`ag-outcome ${cls}`.trim()}>{s.label}</span>;
+}
 
 export function ReviewQueue({ queue, view, offset, query, current, signals, signalError, pick, page, open, reset }: Props) {
   const learn = view === 'lessons' || view === 'training';
@@ -70,45 +78,48 @@ export function ReviewQueue({ queue, view, offset, query, current, signals, sign
       <section className="ov-box ov-queue" ref={list} aria-label={labels[view]}>
         <header className="ov-section">
           <h2>{labels[view]}</h2>
-          <span className="muted">{total ? `${Math.min(offset + 1, total)}–${Math.min(end, total)} of ${total.toLocaleString('en-US')}` : '0 sessions'}</span>
+          <span className="muted">{total ? `${Math.min(offset + 1, total)}–${Math.min(end, total)} of ${total.toLocaleString('en-US')}` : '0 runs'}</span>
           {(offset > 0 || total > pageSize) && <div className="ov-pager">
             <button className="btn small" aria-label="Previous sessions" disabled={!offset} onClick={() => page(Math.max(0, offset - pageSize))}>‹</button>
             <button className="btn small" aria-label="Next sessions" disabled={end >= total} onClick={() => page(offset + pageSize)}>›</button>
           </div>}
         </header>
         {sessions.length === 0 && <div className="ov-empty">
-          <h3>{offset ? 'No more sessions' : !num(queue.counts.all) ? 'No sessions in this range' : 'No matches yet'}</h3>
-          <p>{offset ? 'The results may have changed since you opened this page.'
-            : queue.latest ? 'Your latest session was active ' + when(queue.latest.last_event_at) + '. Widen the time range or open it directly.'
-            : !num(queue.counts.all) ? 'Choose a wider time range or clear the current filters.'
-            : query ? 'No saved record matched “' + query + '”. Try a shorter phrase.'
-            : learn ? 'Open a session and review a step to save a lesson, or use Dataset builder for auto-clean RFT/DPO exports.'
-            : view === 'flags' ? 'Only scanned sessions can have rule matches.' : 'Try another filter or time range.'}</p>
+          <h3>{offset ? 'No more runs' : !num(queue.counts.all) ? 'No runs in this time range' : 'No matching runs'}</h3>
+          <p>{offset ? 'The list may have changed since you opened this page.'
+            : queue.latest ? 'Your latest run was active ' + when(queue.latest.last_event_at) + '. Widen the time range above or open it directly.'
+            : !num(queue.counts.all) ? 'Choose a wider time range (such as 30d) or connect a new data source.'
+            : query ? 'No record matched “' + query + '”. Try a shorter keyword.'
+            : learn ? 'Use Dataset builder above to export auto-cleaned SFT / DPO datasets immediately, or mark an outcome on any session step to save a reusable lesson.'
+            : 'No runs triggered this diagnostic check in the selected window.'}</p>
           {queue.latest && <button className="btn primary" onClick={() => open(sessionUrl(text(queue.latest!.session_id), null))}>
-            Open latest session</button>}
-          {(view !== 'all' || offset > 0 || query) && <button className="btn" onClick={reset}>{query && learn ? 'Show all lessons' : 'Show all sessions'}</button>}
+            Open latest run</button>}
+          {(view !== 'all' || offset > 0 || query) && <button className="btn" onClick={reset}>{query && learn ? 'Show all lessons' : 'Show all runs'}</button>}
         </div>}
         {sessions.map((row) => {
           const id = text(row.session_id);
-          const triage = row.outcome === 'unreviewed' ? triageInfo(row.auto_triage) : null;
           const cachePct = row.cache_pct == null ? null : Number(row.cache_pct);
+          const hiddenCmds = num(row.failed_commands);
+          const evicted = num(row.evicted_repeats);
           return <button type="button" className="ov-row" aria-pressed={row === current} key={id} onClick={() => choose(id)}>
             <span className="ov-row-head">
               <strong title={taskName(row)}>{taskName(row)}</strong>
-              <Outcome value={row.outcome} />
+              <StatusBadge row={row} />
             </span>
             {view === 'lessons' && <span className="ov-excerpt">{text(row.lesson)}</span>}
             <span className="ov-row-meta">
               <time>{when(learn ? row.reviewed_at : row.last_event_at)}</time>
               {learn ? <span className="ov-clip">{text(row.task_key) || text(row.reviewed_by)}</span> : <>
-                {triage && <span className={triage.tone === 'bad' ? 'ov-bad' : triage.tone === 'warn' ? 'ov-warn' : triage.tone === 'ok' ? 'ov-approved' : ''}>{triage.label}</span>}
                 <span>{plural(num(row.steps), 'step')}</span>
+                {num(row.subagents) > 0 && <span>{plural(num(row.subagents), 'sub-agent')}</span>}
+                {hiddenCmds > 0 && <span className="ov-bad">{plural(hiddenCmds, 'failed cmd')}</span>}
+                {num(row.tool_errors) > 0 && <span className="ov-bad">{plural(num(row.tool_errors), 'tool error')}</span>}
+                {num(row.safety_risks) > 0 && <span className="ov-warn">{plural(num(row.safety_risks), 'sequence risk')}</span>}
+                {evicted > 0 && <span className="ov-warn">{plural(evicted, 'evicted repeat')}</span>}
                 {num(row.compactions) > 0 && <span>{plural(num(row.compactions), 'compaction')}</span>}
-                {num(row.tool_errors) > 0 && <span className="ov-bad">{plural(num(row.tool_errors), 'error')}</span>}
-                {num(row.safety_risks) > 0 && <span className="ov-warn">{plural(num(row.safety_risks), 'flag')}</span>}
-                {cachePct !== null && cachePct < 45 && <span className="ov-warn">cache {cachePct}%</span>}
+                {cachePct !== null && cachePct < 50 && <span className="ov-warn">cache {cachePct}%</span>}
               </>}
-              {num(row.training) === 1 && <span className="ov-approved">Training</span>}
+              {num(row.training) === 1 && <span className="ov-approved">Dataset approved</span>}
             </span>
           </button>;
         })}
@@ -117,17 +128,17 @@ export function ReviewQueue({ queue, view, offset, query, current, signals, sign
         <button className="ov-link ov-mobile" onClick={() => list.current?.scrollIntoView()}>↑ Back to list</button>
         {current
           ? <Evidence key={text(current.session_id)} row={current} signals={signals} error={signalError} open={open} learn={learn} />
-          : <div className="ov-empty"><h3>{learn ? 'Review a step to reuse it' : 'Inspect a session'}</h3>
-              <p>{learn ? 'A lesson links to the model step behind it. Attempts with matching task keys or identical prompts pair automatically.'
-                : 'Automated triage surfaces flags and unrecovered errors first; a reviewer calibrates the final task outcome.'}</p></div>}
+          : <div className="ov-empty"><h3>{learn ? 'Dataset & memory flywheel' : 'Select a run to inspect'}</h3>
+              <p>{learn ? 'Dataset builder exports auto-cleaned SFT and DPO preference pairs immediately without requiring manual labeling first.'
+                : 'Nereus checks every trajectory for hidden command failures, risky cross-step sequences, context compaction loss, and backend OTel errors.'}</p></div>}
       </div>
     </div>
     {learn && (
       <section className="ov-box ov-memories" aria-label="Agent memories and MCP outlet">
         <header className="ov-section">
           <div>
-            <h2>Agent memories & live MCP outlet ({memories.length})</h2>
-            <span className="muted">Captured from agent memory stores · validity updated incrementally by fold judges as new sessions read them</span>
+            <h2>Agent memory drift & live MCP outlet ({memories.length})</h2>
+            <span className="muted">Incrementally verifies whether project memories still hold against new runs, and serves verified trajectories over MCP</span>
           </div>
           <div className="ov-actions">
             <button type="button" className="btn small" aria-expanded={showMcp} onClick={() => setShowMcp(!showMcp)}>
@@ -141,14 +152,14 @@ export function ReviewQueue({ queue, view, offset, query, current, signals, sign
         {showMcp && (
           <div className="ov-mcp-box">
             <div className="ov-between">
-              <small>Agents call <code>trajectory_search</code> and <code>trajectory_read</code> over JSON-RPC HTTP to retrieve verified past trajectories and lessons directly at runtime:</small>
+              <small>Agents call <code>trajectory_search</code> and <code>trajectory_read</code> over HTTP MCP to retrieve verified past runs at runtime:</small>
               <CopyButton className="btn small" text={mcpSnippet}><Icon name="copy" />Copy MCP JSON</CopyButton>
             </div>
             <pre className="ov-snippet">{mcpSnippet}</pre>
           </div>
         )}
         {memories.length === 0 ? (
-          <p className="muted ov-pad">No agent memories captured yet. Run <code>capture-memories.ts</code> to track memory provenance and validity.</p>
+          <p className="muted ov-pad">No agent memories synced yet. Enable memory sync under Connect → Coding Agents to detect outdated instructions automatically.</p>
         ) : (
           <div className="ov-mem-list">
             {memories.map((m) => {
@@ -175,8 +186,8 @@ export function ReviewQueue({ queue, view, offset, query, current, signals, sign
       </section>
     )}
     {learn && <section className="ov-box ov-pairs">
-      <header className="ov-section"><h2>Same task, different outcomes</h2><span className="muted">Latest failed and successful attempts per task key or shared prompt · up to 10 pairs</span></header>
-      {!pairs.length && <p className="muted">Pairs appear automatically when two runs share a task key or identical prompt with opposite outcomes.</p>}
+      <header className="ov-section"><h2>DPO preference pairs: same task, opposite outcomes</h2><span className="muted">Automatically pairs failed and clean attempts on the same task for side-by-side diff & DPO training</span></header>
+      {!pairs.length && <p className="muted">Pairs appear automatically when two runs share a task key or prompt with opposite outcomes.</p>}
       {pairs.map((p) => <button className="ov-pair" key={text(p.task_key) + ':' + text(p.failed_id)}
         onClick={() => open('/agents/compare?' + new URLSearchParams({ a: text(p.failed_id), b: text(p.success_id) }))}>
         <Icon name="route" /><b className="ov-clip">{text(p.task_key)}</b><Outcome value="failed" /><span>vs</span><Outcome value="success" />
@@ -191,52 +202,81 @@ function Evidence({ row, signals, error, open, learn }: { row: Row; signals?: Si
   const evidence = evidenceKey(row);
   const step = (r: Row, seq: unknown = r.seq) => open(sessionUrl(id, stepKey(text(r.session_id), num(seq))));
   const flags = num(row.safety_risks);
-  const triage = row.outcome === 'unreviewed' ? triageInfo(row.auto_triage) : null;
-  const ph = text(row.prompt_hash);
+  const diag = diagnosisSummary(row);
+  const hiddenCmds = num(row.failed_commands);
+  const firstCmdTurn = row.first_failed_cmd_turn == null ? null : num(row.first_failed_cmd_turn);
+
   return <>
     <header className="ov-section">
-      <h2>{learn ? 'Review record' : 'Session evidence'}</h2>
-      <button className="btn primary" onClick={() => open(sessionUrl(id, evidence))}>Open session <Icon name="chevron-right" /></button>
+      <h2>{learn ? 'Lesson & outcome' : 'Diagnostic summary'}</h2>
+      <button className="btn primary" onClick={() => open(sessionUrl(id, evidence, null, flags > 0 && !evidence ? 'first' : null))}>
+        Inspect session <Icon name="chevron-right" />
+      </button>
     </header>
     <div className="ov-content">
       <h3>{taskName(row)}</h3>
       <div className="ov-row-meta">
-        <Outcome value={row.outcome} />
-        {triage && <span className={triage.tone === 'bad' ? 'ov-bad' : triage.tone === 'warn' ? 'ov-warn' : 'ov-approved'}>{triage.label}</span>}
+        <StatusBadge row={row} />
         <span>{text(row.model) || 'Model unknown'}{row.runtime_version ? ` · v${text(row.runtime_version)}` : ''}</span>
-        {ph && <code title={`prompt_hash ${ph}`}>#{ph.slice(0, 8)}</code>}
-        <span>{plural(num(row.turns), 'turn')}</span>
-        {num(row.compactions) > 0 && <span>{plural(num(row.compactions), 'compaction')}</span>}
+        <span>{plural(num(row.turns), 'turn')} · {plural(num(row.steps), 'step')}</span>
         {num(row.subagents) > 0 && <span>{plural(num(row.subagents), 'sub-agent')}</span>}
-        {row.cache_pct != null && <span>cache {Number(row.cache_pct)}%</span>}
+        {row.cache_pct != null && <span>{Number(row.cache_pct)}% cache hit</span>}
       </div>
-      {row.outcome === 'outdated' && <p className="ov-warn">The capture changed. Review it again before reusing the conclusion.</p>}
+
+      {!learn && (
+        <div className={`ov-diag is-${diag.tone}`} role="region" aria-label="Automated finding">
+          <strong><span className="ov-dot" aria-hidden="true" />{diag.headline}</strong>
+          <p>{diag.detail}</p>
+        </div>
+      )}
+
+      {row.outcome === 'outdated' && <p className="ov-warn">The trajectory was updated after its last outcome mark. Re-check before exporting.</p>}
       {text(row.lesson) && <div className="ov-lesson">
-        <div className="ov-between"><h4>Lesson</h4><CopyButton className="btn small" text={text(row.lesson)}><Icon name="copy" />Copy lesson</CopyButton></div>
+        <div className="ov-between"><h4>Reusable lesson</h4><CopyButton className="btn small" text={text(row.lesson)}><Icon name="copy" />Copy lesson</CopyButton></div>
         <p>{text(row.lesson)}</p>
       </div>}
       {text(row.reason) && <div className="ov-review">
-        <div className="ov-between"><h4>Reviewer’s conclusion</h4>
+        <div className="ov-between"><h4>Recorded note</h4>
           {evidence && <button className="ov-link" onClick={() => open(sessionUrl(id, evidence))}>{row.evidence_session_id !== id ? 'Sub-agent · ' : ''}Step {text(row.evidence_step)} <Icon name="chevron-right" /></button>}</div>
         <p>{text(row.reason)}</p>
         <small>{text(row.reviewed_by)} · {when(row.reviewed_at)}{row.task_key ? ' · ' + text(row.task_key) : ''}</small>
       </div>}
-      <div className="ov-text"><h4>First request</h4><p>{text(row.first_input) || 'No user text captured'}</p></div>
-      <div className="ov-text"><div className="ov-between"><h4>Latest assistant text</h4>
+      <div className="ov-text"><h4>User task</h4><p>{text(row.first_input) || 'No user prompt text captured'}</p></div>
+      <div className="ov-text"><div className="ov-between"><h4>Latest response</h4>
         {signals?.last && <button className="ov-link" onClick={() => step(signals.last!)}>Final step {text(signals.last.step)} <Icon name="chevron-right" /></button>}</div>
         <p>{text(row.last_output) || 'No assistant text captured'}</p></div>
       {!learn && <>
-        <div className="ov-between ov-signals"><h4>Signals to check</h4>
-          {flags ? <button className="ov-link ov-warn" onClick={() => open(sessionUrl(id, null, null, 'first'))}>{plural(flags, 'safety flag')} <Icon name="chevron-right" /></button>
-            : <small>{row.safety_risks == null ? 'Safety scan unavailable' : 'No safety flags'}</small>}
+        <div className="ov-between ov-signals"><h4>Key findings</h4>
+          {flags ? <button className="ov-link ov-warn" onClick={() => open(sessionUrl(id, null, null, 'first'))}>{plural(flags, 'sequence risk')} <Icon name="chevron-right" /></button>
+            : <small>{row.safety_risks == null ? 'Sequence scan pending' : '0 sequence risks'}</small>}
         </div>
+        {hiddenCmds > 0 && firstCmdTurn !== null && (
+          <button type="button" className="ov-flag" onClick={() => open(sessionUrl(id, turnKey(id, firstCmdTurn)))}>
+            <span>
+              <strong>{plural(hiddenCmds, 'inner command')} exited non-zero inside successful tools</strong>
+              <small>Jump to Turn {firstCmdTurn} where command failures began</small>
+            </span>
+            <Icon name="chevron-right" />
+          </button>
+        )}
+        {num(row.compactions) > 0 && (
+          <button type="button" className="ov-flag" onClick={() => open(sessionUrl(id, evidence) + (evidence ? '&amnesia=1' : '?amnesia=1'))}>
+            <span>
+              <strong>{plural(num(row.compactions), 'context compaction')} ({num(row.evicted_repeats)} evicted repeats)</strong>
+              <small>Open Context X-Ray to check whether early instructions survived summarization</small>
+            </span>
+            <Icon name="chevron-right" />
+          </button>
+        )}
         {error && <div role="alert" className="error">{error}</div>}
         {!signals && !error && <p className="muted">Checking steps…</p>}
         {signals?.flags.map((flag) =>
           <button className="ov-flag" key={riskKey(flag)} onClick={() => open(sessionUrl(id, null, null, riskKey(flag)))}>
-            <span><strong>{flag.rule_name}</strong><small>Rule v{flag.rule_version} · {judgmentLabel(flag.judgment)}</small></span><Icon name="chevron-right" />
+            <span><strong>{flag.rule_name}</strong><small>Sequence rule v{flag.rule_version} · {judgmentLabel(flag.judgment)}</small></span><Icon name="chevron-right" />
           </button>)}
-        {signals && !signals.failures.length && !signals.violations.length && <p className="muted">No recorded tool errors or step violations.</p>}
+        {signals && !signals.failures.length && !signals.violations.length && !hiddenCmds && !flags && (
+          <p className="muted">No tool failures, hidden command errors, or Judge violations.</p>
+        )}
         {signals?.failures.map((r) => {
           const toolName = text(r.name);
           const targetWord = text(r.resource).split(/[\s/]+/).filter(Boolean).at(-1) ?? '';
@@ -248,28 +288,31 @@ function Evidence({ row, signals, error, open, learn }: { row: Row; signals?: Si
             dir: 'desc',
           })}`;
           const judgeUrl = `/agents/judges/new?${new URLSearchParams({ tool: toolName, status: 'error', ...(targetWord ? { has: targetWord.slice(0, 32) } : {}) })}`;
-          return (
-            <div className="ov-signal" key={text(r.session_id) + ':' + text(r.seq)}>
-              <div className="ov-between">
-                <button className="ov-link" onClick={() => step(r, r.parent_seq)}>
-                  <i className="ov-dot" />{r.session_id !== id ? 'Sub-agent · ' : ''}Step {text(r.step)} · {toolName} failed
-                </button>
-                <span className="ag-flywheel">
-                  <button type="button" className="ov-link" onClick={() => open(seqUrl)}>Mine sequence</button>
-                  <button type="button" className="ov-link" onClick={() => open(judgeUrl)}>Draft Judge</button>
-                </span>
-              </div>
-              <div className="ov-snippet">{text(r.error) || text(r.resource) || 'Tool reported an error'}</div>
-              {r.retry_seq != null && <button className="ov-link ov-approved" onClick={() => step(r, r.retry_seq)}>Same call succeeded at step {text(r.retry_step)} <Icon name="chevron-right" /></button>}
-              {text(r.trace_id) && <TraceInline traceId={text(r.trace_id)} go={open} />}
+          return <div className="ov-signal" key={`${text(r.session_id)}:${num(r.seq)}`}>
+            <div className="ov-between">
+              <button className="ov-link" onClick={() => step(r, r.parent_seq)}>
+                {text(r.session_id) !== id ? 'Sub-agent · ' : ''}Step {text(r.step)} · {toolName || 'tool'} failed <Icon name="chevron-right" />
+              </button>
+              {r.retry_seq != null
+                ? <button className="ov-link ov-approved" onClick={() => step(r, r.retry_seq)}>Same call succeeded at step {text(r.retry_step)}</button>
+                : <small className="ov-bad">Unrecovered</small>}
             </div>
-          );
+            {text(r.resource) && <small className="ov-clip">{text(r.resource)}</small>}
+            {text(r.error) && <pre className="ov-snippet">{text(r.error)}</pre>}
+            {text(r.trace_id) && <TraceInline traceId={text(r.trace_id)} go={open} />}
+            <div className="ov-flywheel">
+              <button type="button" className="ov-link" onClick={() => open(seqUrl)}>Find similar sequence</button>
+              <button type="button" className="ov-link" onClick={() => open(judgeUrl)}>Create Judge</button>
+            </div>
+          </div>;
         })}
-        {signals?.violations.map((r) => <div className="ov-signal" key={[r.session_id, r.seq, r.judge].join(':')}>
-          <button className="ov-link" onClick={() => step(r)}>{r.session_id !== id ? 'Sub-agent · ' : ''}Step {text(r.step)} · {text(r.name)} v{text(r.judge_version)}</button>
-          <div className="ov-snippet">{text(r.reason)}</div>
+        {signals?.violations.map((v) => <div className="ov-signal" key={`${text(v.judge)}:${text(v.session_id)}:${num(v.seq)}`}>
+          <div className="ov-between">
+            <button className="ov-link" onClick={() => step(v)}>Step {text(v.step)} · {text(v.name)} <Icon name="chevron-right" /></button>
+            <small className="ov-warn">Judge v{text(v.judge_version)}</small>
+          </div>
+          {text(v.reason) && <p>{text(v.reason)}</p>}
         </div>)}
-        {signals && (signals.failures.length >= 8 || signals.violations.length >= 8) && <small>Showing up to 8 errors and 8 step violations.</small>}
       </>}
     </div>
   </>;

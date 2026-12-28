@@ -119,20 +119,33 @@ export function StepPane({ answer, older, onOlder, loadingOlder, childOf, isOpen
         {ts === null ? '' : `${stamp(ts)} · `}model {elapsed(e.duration_us)}
         {e.ttft_us != null ? ` (TTFT ${elapsed(e.ttft_us)})` : ''}
         {toolUs != null ? ` · longest tool ${elapsed(toolUs)}` : ''} · {text(e.model)}
-        {cachePct !== null ? ` · cache ${cachePct}%` : ''}
-        {num(e.ctx_exact) === 1 ? '' : ' · context inferred'}
+        {cachePct !== null ? ` · ${cachePct}% cache hit` : ''}
       </p>
       <Section title="Input" note={`what the model saw · ${ctx == null ? 'unknown token count' : tokens(ctx) + ' tokens'} in ${plural(answer.inputTotal, 'message')}`}>
+        <div className="ag-ctx-bar" role="note" aria-label="Context window state">
+          <span><b>Context window</b> {ctx == null ? `${plural(answer.inputTotal, 'message')}` : `${tokens(ctx)} tokens`}</span>
+          {cachePct !== null && (
+            <span className={cachePct < 50 ? 'ov-warn' : 'ov-approved'}>
+              <b>Prefix cache</b> {cachePct}% hit
+            </span>
+          )}
+          <span>
+            <b>Window delta</b>{' '}
+            {e.ctx_change === 'compact'
+              ? 'Compacted before this step (summary replaced earlier history)'
+              : e.ctx_change === 'truncate'
+                ? `Truncated earlier history · +${answer.inputNew} new`
+                : `+${answer.inputNew} new (${view.earlierTotal} reused from prior step)`}
+          </span>
+        </div>
         {answer.prompt && (
           <div className="ag-notice"><b className="ag-tag">System</b>
             System prompt and {plural((answer.prompt.tool_names as unknown[] | null)?.length ?? 0, 'tool definition')} · {fileSize(num(answer.prompt.bytes))}
-            {answer.prompt.prompt_hash ? <> · <code>#{text(answer.prompt.prompt_hash).slice(0, 8)}</code></> : null}
           </div>
         )}
-        {e.ctx_change === 'compact' && <div className="ag-notice">The context was compacted before this step. A summary stands in for the earlier messages.</div>}
         {view.earlierTotal > 0 && (
           <button type="button" className="ag-fold" aria-expanded={earlier} onClick={() => setEarlier(!earlier)}>
-            {earlier ? `Hide the ${plural(view.earlierTotal, 'earlier message')}` : `${plural(view.earlierTotal, 'earlier message')}, the same as in the previous request`}
+            {earlier ? `Hide the ${plural(view.earlierTotal, 'earlier message')}` : `${plural(view.earlierTotal, 'earlier message')} reused from previous step`}
           </button>
         )}
         {showOlder && (

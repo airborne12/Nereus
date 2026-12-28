@@ -65,7 +65,7 @@ export function SessionPage({ id, search, go, admin }: { id: string; search: str
   const [saved, setSaved] = useState<api.Row | null>(null);
   const [timelineSql, setTimelineSql] = useState<api.Statement[]>([]);
   const [extraSql, setExtraSql] = useState<api.Statement[]>([]);
-  const [showAmnesia, setShowAmnesia] = useState(false);
+  const [showAmnesia, setShowAmnesia] = useState(() => new URLSearchParams(search).get('amnesia') === '1');
   // The risks the safety rules found in the tree, and the rules, as the tree answer brought them.
   const [risks, setRisks] = useState<{ list: api.Risk[]; cut: boolean; rules: api.RuleInfo[] }>({ list: [], cut: false, rules: [] });
   const [wrote, setWrote] = useState<NonNullable<api.TreeAnswer['memories']>>([]);
@@ -240,6 +240,8 @@ export function SessionPage({ id, search, go, admin }: { id: string; search: str
   const evidence = evidenceKey(m);
   const started = timeOf(m.started_at);
   const ended = timeOf(m.last_event_at);
+  const totalIn = num(m.input_tokens) + num(m.cache_read_tokens) + num(m.cache_write_tokens);
+  const cacheHitPct = totalIn > 0 ? Math.round((100 * num(m.cache_read_tokens)) / totalIn) : null;
   const counts: Record<JumpKind, number> = {
     command: [...tree.branches.values()].reduce((n, b) => b.turns.reduce((sum, t) => sum + (t.commands?.failed ?? 0), n), 0),
     failed: num(m.tool_errors), repeated: tree.marks.filter((x) => x.repeated).length, compaction: num(m.compactions), subagent: num(m.subagents),
@@ -273,25 +275,25 @@ export function SessionPage({ id, search, go, admin }: { id: string; search: str
           {back}<h1 title={name}>{name}</h1><code title="session_id">{tree.main.sid}</code>
           <span className="ag-head-tools">
             <Outcome value={m.outcome} />
-            <button type="button" className="rv-open" aria-haspopup="dialog" onClick={() => setReview(true)}>{admin ? 'Review task' : 'View review'}</button>
             {!risk && key && <button type="button" disabled={!turn} aria-pressed={timeline}
               onClick={() => go(sessionUrl(id, key, marksParam) + (timeline ? '' : '&view=timeline'), { replace: true })}>
-              {timeline ? 'Conversation' : 'Timeline'}
+              {timeline ? 'Conversation' : 'Waterfall & OTel'}
             </button>}
             {(counts.compaction > 0 || counts.repeated > 0) && (
               <button type="button" aria-pressed={showAmnesia} onClick={() => setShowAmnesia(!showAmnesia)}>
-                Context loss
+                Context X-Ray
               </button>
             )}
+            <button type="button" className="rv-open" aria-haspopup="dialog" onClick={() => setReview(true)}>{admin ? 'Mark outcome' : 'View outcome'}</button>
             <button type="button" disabled={!!key && !fresh} aria-haspopup="dialog" onClick={() => setShowSql(true)}>SQL</button>
           </span>
         </div>
         <p className="ag-sfacts">
-          {started !== null && ended !== null ? `${stamp(started)} to ${stamp(ended)} · ` : ''}{plural(num(m.turns), 'turn')} · {plural(num(m.steps), 'step')} · {plural(num(m.tool_calls), 'tool call')}
-          {' · '}{duration(num(m.active_us))} active · {m.input_tokens == null || m.output_tokens == null ? 'token usage incomplete' :
-            <>{tokens(num(m.input_tokens) + num(m.output_tokens))} tokens excluding cache · peak context {tokens(num(m.peak_ctx_tokens))}</>}
+          {started !== null && ended !== null ? `${stamp(started)} to ${stamp(ended)} · ` : ''}{duration(num(m.active_us))} active · {plural(num(m.turns), 'turn')} · {plural(num(m.steps), 'step')} · {plural(num(m.tool_calls), 'tool call')}
+          {' · '}{m.input_tokens == null || m.output_tokens == null ? 'token usage incomplete' :
+            <>{tokens(totalIn + num(m.output_tokens))} tokens{cacheHitPct !== null ? ` (${cacheHitPct}% cache hit)` : ''} · peak window {tokens(num(m.peak_ctx_tokens))}</>}
           {m.service_name ? ` · ${text(m.service_name)}` : ''}{m.environment ? ` · ${text(m.environment)}` : ''}
-          {m.model ? ` · ${text(m.model)}` : ''}{m.user_id ? ` · ${text(m.user_id)}` : ''}{exactness(tree) ? ` · ${exactness(tree)}` : ''}
+          {m.model ? ` · ${text(m.model)}` : ''}{m.user_id ? ` · ${text(m.user_id)}` : ''}
         </p>
         {text(m.reason) && <div className="rv-summary">
           {evidence && <button className="ov-link" onClick={() => select(evidence)}>{m.evidence_session_id !== tree.main.sid ? 'Sub-agent · ' : ''}Step {text(m.evidence_step)}</button>}

@@ -29,14 +29,15 @@
   font: inherit; color: var(--color-text); border: 1px solid var(--color-border); border-radius: var(--radius-control); padding: var(--spacing-02) var(--spacing-03); background: var(--color-surface);
 }
 .ov-views { gap: var(--spacing-06); margin: var(--spacing-02) 0 0; }
-.ov-views button { height: var(--size-md); padding: 0; background: none; border: none; border-bottom: 2px solid transparent; color: var(--color-text-secondary); font-weight: 600; }
+.ov-views button { flex: none; height: var(--size-md); padding: 0; background: none; border: none; border-bottom: 2px solid transparent; color: var(--color-text-secondary); font-weight: 600; white-space: nowrap; }
 .ov-views button:hover, .ov-views button[aria-current] { color: var(--color-link); border-color: var(--color-link); }
-.ov-views span { margin-left: auto; font: var(--type-label); }
+.ov-views > span { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--type-label); }
 .ov-body { flex: 1; min-height: 0; padding: var(--spacing-05) var(--page-inset) var(--spacing-07); overflow: auto; scrollbar-gutter: stable; }
 .ov-body > * { max-width: var(--layout-max); margin-inline: auto; }
 .ov-body > * + * { margin-top: var(--spacing-05); }
 .ov-metrics, .ov-box, .ov-segment { border: 1px solid var(--color-border); background: var(--color-surface); border-radius: var(--radius-panel); }
 .ov-metrics { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); }
+.ov-metrics.ov-metrics-4 { grid-template-columns: repeat(4, minmax(0,1fr)); }
 .ov-metric { display: flex; align-items: flex-start; flex-direction: column; text-align: left; background: none; border: 1px solid transparent; padding: var(--spacing-04) var(--spacing-05); color: var(--color-text-secondary); }
 .ov-metric + .ov-metric { border-left-color: var(--color-border); }
 .ov-metric strong { margin: var(--spacing-01) 0; color: var(--color-text); font: var(--type-figure); font-variant-numeric: tabular-nums; }
@@ -78,6 +79,19 @@ button.ov-metric:hover, .ov-row:hover, .ov-call:hover, .ov-pair:hover, .ov-segme
 .ov-review small { display: block; margin-top: var(--spacing-03); }
 .ov-lesson { background: var(--color-success-soft); border-left: 2px solid var(--color-success); }
 .ov-lesson h4 { color: var(--color-success); }
+.ov-diag {
+  display: grid; gap: var(--spacing-02); padding: var(--spacing-03) var(--spacing-04);
+  border-radius: var(--radius-panel); background: var(--color-bg); border: 1px solid var(--color-border);
+}
+.ov-diag strong { display: flex; align-items: center; gap: var(--spacing-03); font: var(--type-heading-01); }
+.ov-diag p { margin: 0; font: var(--type-label); color: var(--color-text-secondary); }
+.ov-diag.is-bad { background: var(--color-danger-soft); border-color: var(--color-danger); }
+.ov-diag.is-bad strong { color: var(--color-danger); --dot: var(--color-danger); }
+.ov-diag.is-warn { background: var(--color-warning-soft); border-color: var(--color-warning); }
+.ov-diag.is-warn strong { color: var(--color-warning); --dot: var(--color-warning); }
+.ov-diag.is-ok { background: var(--color-success-soft); border-color: var(--color-success); }
+.ov-diag.is-ok strong { color: var(--color-success); --dot: var(--color-success); }
+.ov-flywheel { display: flex; flex-wrap: wrap; gap: var(--spacing-03) var(--spacing-05); margin-top: var(--spacing-02); }
 .ov-link { display: inline-flex; align-items: center; gap: var(--spacing-02); border: 0; padding: 0; font: var(--type-label); font-weight: 600; color: var(--color-link); background: none; text-align: left; }
 .ov-link.ov-warn { color: var(--color-warning); }
 .ov-link.ov-approved { color: var(--color-success); }
@@ -87,7 +101,7 @@ button.ov-metric:hover, .ov-row:hover, .ov-call:hover, .ov-pair:hover, .ov-segme
 .ov-signal { padding: var(--spacing-03) 0 var(--spacing-02); }
 .ov-snippet { background: var(--color-bg); padding: var(--spacing-03) var(--spacing-04); border-radius: var(--radius-control); margin: var(--spacing-02) 0; color: var(--color-text-secondary); font: var(--type-code); white-space: pre-wrap; }
 .ov-segment { padding: var(--spacing-01); gap: var(--spacing-01); }
-.ov-segment button { background: transparent; border: 1px solid transparent; border-radius: var(--radius-control); padding: var(--spacing-02) var(--spacing-04); }
+.ov-segment button { background: transparent; border: 1px solid transparent; border-radius: var(--radius-control); padding: var(--spacing-02) var(--spacing-04); white-space: nowrap; }
 .ov-segment b { margin-left: var(--spacing-02); }
 .ov-pairs > p { padding: 0 var(--spacing-05); }
 .ov-pair { gap: var(--spacing-04); }
@@ -178,6 +192,7 @@ button.ov-metric:hover, .ov-row:hover, .ov-call:hover, .ov-pair:hover, .ov-segme
   .ov-detail .ov-section { position: static; }
   .ov-mobile { display: block; margin: var(--spacing-04) var(--spacing-04) 0; }
   .ov-metrics { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .ov-metrics.ov-metrics-4 { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .ov-stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .ov-metric { border-radius: var(--radius-control); border-color: var(--color-border); }
   .ov-metric:first-child, .ov-metric:last-child { border-radius: var(--radius-control); }

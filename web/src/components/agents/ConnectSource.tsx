@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import { sampleId } from '../../../../server/src/semantics/ingest/sample.mjs';
 import { createAgentKey, recent, type Receipt } from '../../api/imports.ts';
-import { application, clients, type Client, type Connection, type Language, secretPrompt, workstation } from '../../lib/agents/connections.ts';
+import {
+  application, buildSampleOtlpPayload, clients, type Client, type Connection, type Language,
+  otlpEnvSnippet, otlpFrameworkSnippet, type OtlpFramework, sdkInstall, type SdkLanguage,
+  sdkSnippet, secretPrompt, workstation,
+} from '../../lib/agents/connections.ts';
 import { stamp } from '../../lib/agents/format.ts';
 import { copyText } from '../../lib/browser.ts';
 import { Icon } from '../Icon.tsx';
@@ -25,8 +29,9 @@ function Snippet({ label, code }: { label: string; code: string }) {
   </div>;
 }
 
-function Credential({ admin, channel }: { admin: boolean; channel: 'cli' | 'http' }) {
-  const [name, setName] = useState(channel === 'cli' ? 'Developer workstation' : 'Agent service');
+function Credential({ admin, channel, onKeyCreated }: { admin: boolean; channel: 'sdk' | 'otlp' | 'cli'; onKeyCreated?: (k: string) => void }) {
+  const defaultName = channel === 'cli' ? 'Developer workstation' : channel === 'otlp' ? 'OTel collector / service' : 'Agent SDK service';
+  const [name, setName] = useState(defaultName);
   const [key, setKey] = useState('');
   const [revealed, setRevealed] = useState(false);
   const [error, setError] = useState('');
@@ -34,15 +39,18 @@ function Credential({ admin, channel }: { admin: boolean; channel: 'cli' | 'http
   const create = async () => {
     setCreating(true);
     setError('');
-    try { setKey((await createAgentKey(name.trim())).key); }
-    catch (e) { setError((e as Error).message); }
+    try {
+      const created = (await createAgentKey(name.trim())).key;
+      setKey(created);
+      onKeyCreated?.(created);
+    } catch (e) { setError((e as Error).message); }
     finally { setCreating(false); }
   };
   return <section className="imp-step">
-    <h3>Use a private Agent key</h3>
-    <p>{admin ? 'Use an existing Agent key or create one for this source.' : 'Ask a team admin for a private Agent key.'} Browser SDK keys cannot send trajectories.</p>
+    <h3>Create an Agent key</h3>
+    <p>{admin ? 'Create a dedicated Agent key for this service or workstation.' : 'Ask a team admin for a private Agent key.'} Browser RUM keys cannot write agent trajectories.</p>
     {admin && (key ? <div className="imp-credential">
-      <p>Save this key now. You cannot retrieve it after leaving setup.</p>
+      <p>Save this key now. You cannot view it again after leaving this page.</p>
       <div className="imp-row">
         <code data-testid="agent-key">{revealed ? key : '••••••••••••••••'}</code>
         <button className="btn small" onClick={() => setRevealed(!revealed)}>{revealed ? 'Hide key' : 'Reveal key'}</button>
@@ -54,9 +62,125 @@ function Credential({ admin, channel }: { admin: boolean; channel: 'cli' | 'http
       <button type="submit" className="btn" disabled={creating || !name.trim()}><Icon name="plus" />{creating ? 'Creating…' : 'Create Agent key'}</button>
     </form>)}
     {error && <p role="alert" className="imp-error">{error}</p>}
-    <p>Set <code>NEREUS_INGEST_KEY</code> in your environment or paste it at the hidden terminal prompt below.</p>
-    <Snippet label="Bash or Zsh" code={secretPrompt} />
+    <p>Export <code>NEREUS_API_KEY</code> in your service or shell environment:</p>
+    <Snippet label="Export key in Bash or Zsh" code={secretPrompt} />
   </section>;
+}
+
+function LiveTestButton({
+  admin,
+  channel,
+  config,
+  createdKey,
+  onSent,
+}: {
+  admin: boolean;
+  channel: 'sdk' | 'otlp';
+  config: Connection;
+  createdKey: string;
+  onSent: () => void;
+}) {
+  const [sending, setSending] = useState(false);
+  const [err, setErr] = useState('');
+  const [sentId, setSentId] = useState('');
+
+  if (!admin) return null;
+
+  const sendSample = async () => {
+    setSending(true);
+    setErr('');
+    try {
+      const sample = buildSampleOtlpPayload(channel, config.setupId, config.environment);
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Nereus-Environment': config.environment,
+        'X-Nereus-Setup-Id': config.setupId,
+      };
+      if (channel === 'sdk') headers['X-Nereus-SDK'] = 'browser-verify/0.2.0';
+      if (createdKey) headers.Authorization = `Bearer ${createdKey}`;
+      const res = await fetch('/api/otlp/v1/traces', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(sample.body),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
+      setSentId(sample.sessionId);
+      onSent();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="imp-row">
+      <button type="button" className="btn" disabled={sending} onClick={() => void sendSample()}>
+        <Icon name="route" />
+        {sending ? 'Sending OTLP sample…' : sentId ? 'Resend sample trace' : 'Send sample trace now'}
+      </button>
+      {sentId && <small>Verified pipeline with <code>{sentId}</code> — open it on the right.</small>}
+      {err && <small role="alert" className="imp-error">{err}</small>}
+    </div>
+  );
+}
+
+function SdkSteps({ admin, config, createdKey, onSent }: { admin: boolean; config: Connection; createdKey: string; onSent: () => void }) {
+  const [lang, setLang] = useState<SdkLanguage>('Python');
+  const [rawLang, setRawLang] = useState<Language>('curl');
+  return <>
+    <section className="imp-step">
+      <h3>Install the SDK & wrap your client in 1 line</h3>
+      <p>The SDK captures full context windows, prefix-cache hits, tool results, compactions and active OpenTelemetry <code>trace_id</code>s asynchronously in the background.</p>
+      <div className="imp-switch" role="group" aria-label="SDK language">
+        {(['Python', 'Node.js'] as const).map((l) => (
+          <button type="button" key={l} aria-pressed={l === lang} onClick={() => setLang(l)}>{l}</button>
+        ))}
+      </div>
+      <Snippet label={`Install (${lang})`} code={sdkInstall(config, lang)} />
+      <Snippet label={`${lang} · 1-line client wrapper + @observe`} code={sdkSnippet(config, lang)} />
+      <LiveTestButton admin={admin} channel="sdk" config={config} createdKey={createdKey} onSent={onSent} />
+    </section>
+    <section className="imp-step">
+      <h3>Advanced: Compaction markers & custom REST</h3>
+      <p>If your custom agent summarizes or truncates history, call <code>{lang === 'Python' ? 'nereus.record_compaction(pre_tokens=..., post_tokens=...)' : 'recordCompaction({ preTokens, postTokens })'}</code> so Context X-Ray pinpoints dropped constraints.</p>
+      <details>
+        <summary>Using Go, Java, Rust or direct HTTP JSON?</summary>
+        <p>Either point any standard OpenTelemetry SDK at <code>{config.origin}/api/otlp</code> (see the OpenTelemetry tab), or POST a session snapshot directly:</p>
+        <div className="imp-switch" role="group" aria-label="Example language">
+          {(['curl', 'Python', 'Node.js'] as const).map((l) => (
+            <button type="button" key={l} aria-pressed={l === rawLang} onClick={() => setRawLang(l)}>{l}</button>
+          ))}
+        </div>
+        <Snippet label="POST /api/ingest/agents" code={application(config, rawLang)} />
+      </details>
+    </section>
+  </>;
+}
+
+function OtlpSteps({ admin, config, createdKey, onSent }: { admin: boolean; config: Connection; createdKey: string; onSent: () => void }) {
+  const [fw, setFw] = useState<OtlpFramework>('OpenLLMetry');
+  return <>
+    <section className="imp-step">
+      <h3>Point your OTLP exporter at Nereus</h3>
+      <p>Nereus natively accepts OTLP/HTTP (both Protobuf and JSON) at <code>/api/otlp/v1/traces</code>. Backend microservice spans and GenAI spans land in the same Doris database automatically.</p>
+      <Snippet label="Standard OpenTelemetry environment variables" code={otlpEnvSnippet(config)} />
+      <LiveTestButton admin={admin} channel="otlp" config={config} createdKey={createdKey} onSent={onSent} />
+    </section>
+    <section className="imp-step">
+      <h3>Compatible GenAI instrumentations</h3>
+      <p>Works out of the box with OTel <code>gen_ai.*</code> semantic conventions, OpenLLMetry, OpenInference (Phoenix / LangGraph), Vercel AI SDK, and Claude Code native telemetry:</p>
+      <div className="imp-switch" role="group" aria-label="OpenTelemetry framework">
+        {(['OpenLLMetry', 'OpenInference', 'Vercel AI SDK', 'Claude Code'] as const).map((item) => (
+          <button type="button" key={item} aria-pressed={item === fw} onClick={() => setFw(item)}>{item}</button>
+        ))}
+      </div>
+      <Snippet label={`${fw} setup`} code={otlpFrameworkSnippet(config, fw)} />
+    </section>
+  </>;
 }
 
 function CliSteps({ config, showMemoryHint }: { config: Connection; showMemoryHint: boolean }) {
@@ -100,32 +224,6 @@ function CliSteps({ config, showMemoryHint }: { config: Connection; showMemoryHi
   </>;
 }
 
-function AppSteps({ config }: { config: Connection }) {
-  const [language, setLanguage] = useState<Language>('curl');
-  return <>
-    <section className="imp-step">
-      <h3>Send a sample request</h3>
-      <p>Run this in a trusted backend or terminal. Repeating the same request will skip the existing session.</p>
-      <div className="imp-switch" role="group" aria-label="Example language">
-        {(['curl', 'Python', 'Node.js'] as const).map((l) => <button key={l} aria-pressed={l === language} onClick={() => setLanguage(l)}>{l}</button>)}
-      </div>
-      <Snippet label="POST /api/ingest/agents" code={application(config, language)} />
-    </section>
-    <section className="imp-step">
-      <h3>Connect your application</h3>
-      <p>Send a complete conversation after each run. Use a unique <code>sessionId</code> per run across environments and reuse it for retries.
-        Replace <code>serviceName</code>, <code>title</code> and <code>messages</code> with your own values.</p>
-      <p>Include ISO <code>timestamp</code> values, <code>model</code>, <code>usage</code> and <code>tool_calls</code> where available.
-        Attach a real <code>trace_id</code> to assistant messages to link backend telemetry. Send OTLP spans separately through your collector.</p>
-      <details>
-        <summary>Validation, limits and updates</summary>
-        <p>POST the same JSON to <code>/api/ingest/agents/validate</code> for a preview without saving. The limit is 32 MiB over the wire and 64 MiB after gzip expansion.</p>
-        <p>For a changed session, review the preview first. If <code>replaceable</code> is true, set <code>force</code> to true and send <code>currentRevision</code> as <code>expectedRevision</code>. A stale write returns HTTP 409.</p>
-      </details>
-    </section>
-  </>;
-}
-
 export const guidance: Record<string, string> = {
   scan_pending: 'Saved. Retry the same request to finish the risk scan.',
   invalid_input: 'Review the response for the invalid field or line, then send the corrected data.',
@@ -137,14 +235,14 @@ export const guidance: Record<string, string> = {
 
 interface Props {
   admin: boolean;
-  channel: 'cli' | 'http';
+  channel: 'sdk' | 'otlp' | 'cli';
   showMemoryHint: boolean;
   setupId: string;
   open: (id: string) => void;
   onActivity: () => void;
 }
 
-function Receiver({ channel, setupId, open, onActivity, environment }: Props & { environment: string }) {
+function Receiver({ channel, setupId, open, onActivity, environment, bump }: Props & { environment: string; bump: number }) {
   const [items, setItems] = useState<Receipt[]>([]);
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
@@ -156,7 +254,8 @@ function Receiver({ channel, setupId, open, onActivity, environment }: Props & {
     let attempts = 0;
     const check = async () => {
       try {
-        const { items } = await recent({ channel, setupId, environment }, ac.signal);
+        // Match by setupId across sdk / otlp / http / cli so any verification snippet for this setup lights up immediately.
+        const { items } = await recent({ setupId, environment }, ac.signal);
         if (ac.signal.aborted) return;
         setItems(items);
         setError('');
@@ -169,10 +268,13 @@ function Receiver({ channel, setupId, open, onActivity, environment }: Props & {
     setPaused(false);
     void check();
     return () => { ac.abort(); window.clearTimeout(timeout); };
-  }, [channel, setupId, tick, onActivity, environment]);
+  }, [channel, setupId, tick, bump, onActivity, environment]);
   const last = items[0];
   const session = items.find((r) => r.session);
-  const sample = session?.session === sampleId(channel, setupId, environment);
+  const expectedSample = channel === 'cli'
+    ? sampleId('cli', setupId, environment)
+    : `sample-${channel}-${environment}-${setupId}`.slice(0, 128);
+  const sample = session?.session === expectedSample || session?.session === sampleId('http', setupId, environment);
   const failed = last?.status === 'rejected' || last?.status === 'failed';
   const verified = items.some((r) => r.status === 'verified');
   const title = error ? 'Status unavailable' : failed ? 'Last request failed'
@@ -187,37 +289,47 @@ function Receiver({ channel, setupId, open, onActivity, environment }: Props & {
       {last?.reason && <p className="imp-alert">{guidance[last.reason]}</p>}
       {session?.session ? <>
         <p><code>{session.session}</code><br />{session.messages} messages · {session.events} events<br />{stamp(Date.parse(session.receivedAt))}</p>
-        {sample && <p>Open <code>lookup_order</code> to check the request for order 1042 and the delivery status it returned.</p>}
+        {sample && <p>Open <code>lookup_order</code> to verify tool arguments, prefix-cache tokens and the reconstructed context window.</p>}
         <button className="btn primary" onClick={() => open(session.session!)}>Open session <Icon name="chevron-right" /></button>
-      </> : <p>{verified ? 'The key works. Send a sample to verify storage.' : 'Run the example on this page. Only requests from this setup will appear here.'}</p>}
+      </> : <p>{verified ? 'The key works. Send a sample trace to verify storage.' : 'Run the snippet or click Send sample trace now to verify end-to-end ingestion.'}</p>}
       {paused && <p>Automatic checks paused. Refresh to check again.</p>}
     </div>
     <details>
       <summary>Nothing arriving?</summary>
-      <p>Check the server URL and the response in your terminal. HTTP 401 means the key is missing, revoked or for the browser SDK.</p>
-      <p>Keep the example’s setup ID for this check. Other requests appear in Recent activity.</p>
+      <p>Check the server URL and <code>Authorization: Bearer &lt;key&gt;</code>. HTTP 401 means the key is missing, revoked or a browser RUM key.</p>
+      <p>Requests without this page’s setup ID appear below in Recent activity.</p>
     </details>
   </aside>;
 }
 
+const titles: Record<Props['channel'], string> = {
+  sdk: 'Python & Node.js SDK setup',
+  otlp: 'OpenTelemetry (OTLP) setup',
+  cli: 'Coding Agents CLI sync',
+};
+
 export function ConnectSource(props: Props) {
   const { channel, admin, setupId, showMemoryHint } = props;
   const [environment, setEnvironment] = useState(channel === 'cli' ? 'development' : 'staging');
+  const [createdKey, setCreatedKey] = useState('');
+  const [bump, setBump] = useState(0);
   const origin = window.location.origin;
   const config = { setupId, environment, origin };
   return <div className="imp-setup">
     <div className="imp-card imp-steps">
       <div className="imp-between imp-settings">
-        <h2>{channel === 'cli' ? 'Workstation setup' : 'HTTP API setup'}</h2>
+        <h2>{titles[channel]}</h2>
         <label>Environment<select aria-label="Environment" value={environment} onChange={(e) => setEnvironment(e.target.value)}>
           <option value="development">Development</option><option value="staging">Staging</option><option value="production">Production</option>
         </select></label>
       </div>
       {location.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
         && <p className="imp-alert">This host uses HTTP. Use HTTPS before sending credentials or private data.</p>}
-      <Credential admin={admin} channel={channel} />
-      {channel === 'cli' ? <CliSteps config={config} showMemoryHint={showMemoryHint} /> : <AppSteps config={config} />}
+      <Credential admin={admin} channel={channel} onKeyCreated={setCreatedKey} />
+      {channel === 'sdk' && <SdkSteps admin={admin} config={config} createdKey={createdKey} onSent={() => setBump((n) => n + 1)} />}
+      {channel === 'otlp' && <OtlpSteps admin={admin} config={config} createdKey={createdKey} onSent={() => setBump((n) => n + 1)} />}
+      {channel === 'cli' && <CliSteps config={config} showMemoryHint={showMemoryHint} />}
     </div>
-    <Receiver key={environment} {...props} environment={environment} />
+    <Receiver key={environment} {...props} environment={environment} bump={bump} />
   </div>;
 }

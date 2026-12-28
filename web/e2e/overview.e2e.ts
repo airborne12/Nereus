@@ -55,15 +55,15 @@ const counts = () => page.locator('.ov-metric strong').allTextContents();
 test('investigate cohort regressions, automated triage leads, misleading pass and flywheel links', async () => {
   await page.goto(demo.url);
   await page.getByText('Same call succeeded at step 3').waitFor();
-  assert.deepEqual(await counts(), ['12', '5', '2', '5', '4', '1']);
+  assert.deepEqual(await counts(), ['12', '4', '1', '4']);
   assert.ok(await page.locator('.ov-cohort-card').count() >= 2, 'shows v2.1.320 vs v2.1.322 release cohorts');
   assert.match(await page.locator('.ov-cohorts').innerText(), /v2\.1\.320/);
   assert.match(await page.locator('.ov-cohorts').innerText(), /v2\.1\.322/);
   assert.equal(await page.locator('.ov-row').count(), 10);
   assert.match(await page.locator('.ov-row[aria-pressed=true]').innerText(), /Fix partial refund rounding/);
-  assert.match(await page.locator('.ov-row[aria-pressed=true]').innerText(), /Auto · Flagged/);
-  assert.equal(await page.locator('.ov-metric.flags small').innerText(), '11 scanned');
-  assert.match(await page.locator('.ov-flag').innerText(), /Test changed right after it failed, then passes/);
+  assert.match(await page.locator('.ov-row[aria-pressed=true]').innerText(), /Sequence risk/);
+  assert.match(await page.locator('.ov-diag').innerText(), /behavior sequence risk/);
+  assert.match(await page.locator('.ov-flag').first().innerText(), /Test changed right after it failed, then passes/);
   await shot('overview');
 
   // Filter by v2.1.320 cohort and reset
@@ -82,11 +82,11 @@ test('investigate cohort regressions, automated triage leads, misleading pass an
   await page.getByText('11–12 of 12').waitFor();
   assert.equal(await page.locator('.ov-row').count(), 2);
   await button('Previous sessions').click();
-  await page.locator('.ov-metric.flags').click();
+  await page.locator('.ov-metric', { hasText: 'Hidden & sequence risks' }).click();
   await page.getByText('Same call succeeded at step 3').click();
   await page.getByRole('heading', { name: /^Step 3/ }).waitFor();
   await button('← Overview').click();
-  await page.locator('.ov-flag').click();
+  await page.locator('.ov-flag').first().click();
   await page.getByRole('heading', { name: 'Test changed right after it failed, then passes' }).waitFor();
   assert.equal(await page.locator('.ag-rev').count(), 3);
   await shot('safety');
@@ -100,7 +100,7 @@ test('investigate cohort regressions, automated triage leads, misleading pass an
   await args.locator('summary').click();
   assert.equal(JSON.parse(await args.locator('pre').innerText()).file_path, 'tests/test_refunds.py');
   await args.locator('summary').click();
-  await button('Review task').click();
+  await button('Mark outcome').click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Failed', { exact: true }).check();
   assert.equal(await dialog.getByRole('checkbox').count(), 0);
@@ -116,8 +116,8 @@ test('investigate cohort regressions, automated triage leads, misleading pass an
   await page.locator('.rv-summary').getByText('Step 2', { exact: true }).waitFor();
   await page.locator('.ag-head-tools .is-failed').waitFor();
   await button('← Overview').click();
-  await page.locator('.ov-metric.flags[aria-pressed=true]').waitFor();
-  assert.deepEqual(await counts(), ['12', '4', '3', '5', '4', '1']);
+  await page.locator('.ov-metric[aria-pressed=true]', { hasText: 'Hidden & sequence risks' }).waitFor();
+  assert.deepEqual(await counts(), ['12', '4', '1', '4']);
 });
 
 test('full-stack OTel backend trace drill-down and Paper 3.3.1 compaction amnesia diagnosis', async () => {
@@ -132,7 +132,7 @@ test('full-stack OTel backend trace drill-down and Paper 3.3.1 compaction amnesi
   assert.match(await logs.innerText(), /LockTimeoutException/);
 
   // Open Compaction amnesia check and verify X-Idempotency-Key was lost in summary
-  await button('Context loss').click();
+  await button('Context X-Ray').click();
   const amnesia = page.getByRole('region', { name: 'Compaction amnesia diagnosis' });
   await amnesia.waitFor();
   await amnesia.getByLabel('Search dropped context').fill('X-Idempotency-Key');
@@ -186,10 +186,10 @@ test('learn from memories, live MCP endpoint, task pairs, and curate thinking/re
   await button('← Overview').click();
   await page.getByLabel('Find a lesson').waitFor();
   assert.equal(await page.getByLabel('Find a lesson').inputValue(), 'pagination CURSOR');
-  await page.getByRole('button', { name: /Training set/ }).click();
-  await page.getByText('Approved sessions').waitFor();
+  await page.getByRole('button', { name: /Approved runs/ }).click();
+  await page.getByText('Approved training runs').waitFor();
   assert.equal(await page.locator('.ov-row').count(), 1);
-  await button('Export training data').click();
+  await button('Dataset builder (SFT / RFT / DPO)').click();
   const mask = page.getByRole('table', { name: 'Message roles and assistant mask' });
   await mask.waitFor();
   assert.equal(await mask.getByText('1 · Target', { exact: true }).count(), 1);
@@ -254,7 +254,7 @@ test('runtime tracks prefix cache hit %, cost, TTFT, tool breakdown and critical
   await shot('timeline');
   await page.locator('.tl-link').getByText(/Open Explore/).click();
   await page.getByRole('heading', { name: 'Explore: turn 1' }).waitFor();
-  await button('Timeline').click();
+  await button('Waterfall & OTel').click();
   await page.locator('.tl-link .inferred').waitFor();
   assert.equal(await page.locator('.tl-event.model').first().locator('span').last().innerText(), '—');
   await button('← Overview').click();
@@ -280,8 +280,8 @@ test('phone and member views keep evidence readable and decisions read-only', as
     await phone.getByText('Same call succeeded at step 3').waitFor();
     assert.equal(await phone.locator('.ov-body').evaluate((e) => e.scrollWidth <= e.clientWidth), true);
     await shot('mobile', phone);
-    await phone.getByRole('button', { name: 'Open session' }).click();
-    await phone.getByRole('button', { name: 'View review' }).click();
+    await phone.getByRole('button', { name: 'Inspect session' }).click();
+    await phone.getByRole('button', { name: 'View outcome' }).click();
     await phone.getByText('Review history').waitFor();
     assert.equal(await phone.getByRole('button', { name: 'Save review' }).count(), 0);
     await phone.keyboard.press('Escape');
@@ -295,7 +295,7 @@ test('phone and member views keep evidence readable and decisions read-only', as
 test('approval is explicit, can be withdrawn, while dataset builder still curates auto-clean and DPO sets', async () => {
   await page.goto(demo.url + '/agents/sessions/invoices-ok');
   await page.locator('.rv-summary').getByText('Approved for training').waitFor();
-  await button('Review task').click();
+  await button('Mark outcome').click();
   const dialog = page.getByRole('dialog');
   const approve = dialog.getByLabel('Approve main conversation for training');
   assert.equal(await approve.isChecked(), true);
@@ -303,18 +303,17 @@ test('approval is explicit, can be withdrawn, while dataset builder still curate
   await button('Save review').click();
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.getByText('Approved for training').count(), 0);
-  await button('Review task').click();
+  await button('Mark outcome').click();
   await dialog.getByText('Current', { exact: true }).waitFor();
   assert.equal(await dialog.locator('.rv-history article').count(), 2);
   assert.equal(await approve.isChecked(), false);
   await page.keyboard.press('Escape');
   await page.goto(demo.url + '/agents/overview?view=training');
-  await page.getByText('No matches yet').waitFor();
-  assert.equal(await button('Export training data').isDisabled(), true);
+  await page.getByText('No matching runs').waitFor();
   assert.equal(await page.locator('.ov-row').count(), 0);
 
   // Dataset builder still exports automated clean RFT trajectories at scale without manual per-row clicks
-  await button('Dataset builder (RFT / DPO)').click();
+  await button('Dataset builder (SFT / RFT / DPO)').click();
   const exportModal = page.getByRole('dialog');
   await exportModal.getByLabel('Curation source').selectOption('auto_clean');
   await exportModal.getByRole('table', { name: 'Message roles and assistant mask' }).first().waitFor();
@@ -327,9 +326,9 @@ test('missing usage and empty ranges are distinct from measured zero', async () 
   await page.getByRole('heading', { name: /^Step 1/ }).waitFor();
   assert.equal(await page.getByText(/unknown token count/).count(), 2);
   await page.goto(demo.url + '/agents/overview?from=1609459200000&to=1609545600000');
-  await page.getByText('No sessions in this range').waitFor();
-  assert.deepEqual(await counts(), ['0', '0', '0', '0', '0', '0']);
-  await button('Runtime').click();
+  await page.getByText('No runs in this time range').waitFor();
+  assert.deepEqual(await counts(), ['0', '0', '0', '0']);
+  await button('Cost & Latency').click();
   await page.getByText('No measured calls in this range').waitFor();
   assert.deepEqual(await counts(), ['—', '—', '—', '—']);
   assert.equal(await page.locator('.ov-hist button:enabled').count(), 0);
@@ -338,8 +337,9 @@ test('missing usage and empty ranges are distinct from measured zero', async () 
 test('Data sources previews and scrubs a Codex CLI transcript, scans risks and opens the imported session', async () => {
   await page.goto(demo.url);
   await page.locator('.ov-row').first().waitFor();
-  await button('Import').click();
+  await button('Connect').click();
   await page.getByRole('heading', { name: 'Data sources' }).waitFor();
+  await page.getByRole('button', { name: 'Upload files' }).click();
   const panel = page.getByRole('region', { name: 'File import', exact: true });
 
   const codexSample = [

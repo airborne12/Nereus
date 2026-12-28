@@ -9,22 +9,34 @@ import { sessionUrl } from '../../lib/agents/pages.ts';
 import { newId } from '../../lib/browser.ts';
 import type { Go } from '../../Root.tsx';
 
-const methods: { id: Channel; title: string; short: string; detail: string; icon: IconName }[] = [
-  { id: 'upload', title: 'Upload files', short: 'Files', detail: 'Review saved conversations', icon: 'upload' },
-  { id: 'cli', title: 'Sync a workstation', short: 'CLI', detail: 'Claude Code, Codex or Gemini', icon: 'laptop' },
-  { id: 'http', title: 'Connect an app', short: 'API', detail: 'HTTP API · Python, Node.js or curl', icon: 'code' },
-];
-const names = { upload: 'File upload', cli: 'Workstation', http: 'HTTP API' };
+type VisibleChannel = 'sdk' | 'otlp' | 'cli' | 'upload';
 
-export function ImportMethods({ channel, change }: { channel?: Channel; change: (id: Channel) => void }) {
+const methods: { id: VisibleChannel; title: string; short: string; detail: string; icon: IconName }[] = [
+  { id: 'sdk', title: 'Python & JS SDK', short: 'SDK', detail: '1-line OpenAI, Anthropic & @observe', icon: 'code' },
+  { id: 'otlp', title: 'OpenTelemetry', short: 'OTel', detail: 'OTLP/HTTP · OpenLLMetry & Phoenix', icon: 'sitemap' },
+  { id: 'cli', title: 'Coding Agents', short: 'CLI', detail: 'Claude Code, Codex or Gemini sync', icon: 'laptop' },
+  { id: 'upload', title: 'Upload files', short: 'Files', detail: 'Inspect JSONL locally or try sample', icon: 'upload' },
+];
+
+const names: Record<Channel, string> = {
+  sdk: 'Python / JS SDK',
+  otlp: 'OpenTelemetry',
+  cli: 'Coding Agents CLI',
+  upload: 'File upload',
+  http: 'HTTP API',
+};
+
+export function ImportMethods({ channel, change }: { channel?: Channel; change: (id: VisibleChannel) => void }) {
+  const active: VisibleChannel | undefined = channel === 'http' ? 'sdk' : channel;
   return <nav className="imp-methods" aria-label="Import method">
     {methods.map((m) => <button key={m.id} aria-label={m.title} title={m.title}
-      aria-current={m.id === channel ? 'page' : undefined} onClick={() => change(m.id)}>
+      aria-current={m.id === active ? 'page' : undefined} onClick={() => change(m.id)}>
       <span className="imp-symbol"><Icon name={m.icon} /></span>
       <span><strong className="imp-short">{m.short}</strong><strong className="imp-full">{m.title}</strong><small>{m.detail}</small></span>
     </button>)}
   </nav>;
 }
+
 const statuses: Record<Receipt['status'], string> = {
   imported: 'Imported', unchanged: 'Unchanged', verified: 'Verified', memories: 'Synced', rejected: 'Rejected', failed: 'Failed',
 };
@@ -53,6 +65,7 @@ function Activity({ version, open, reload }: { version: number; open: (id: strin
         <select aria-label="Filter activity" value={filter} onChange={(e) => { setFilter(e.target.value as Channel | ''); setLimit(6); }}>
           <option value="">All sources</option>
           {methods.map(({ id }) => <option key={id} value={id}>{names[id]}</option>)}
+          <option value="http">{names.http}</option>
         </select>
         <button className="icon-btn" aria-label="Refresh activity" title="Refresh activity" onClick={reload}><Icon name="refresh" /></button>
       </div>
@@ -65,7 +78,7 @@ function Activity({ version, open, reload }: { version: number; open: (id: strin
       <div className="imp-grid imp-grid-header"><span>Received</span><span>Source</span><span>Session</span><span>Details</span><span>Status</span></div>
       <ul>{data.items.slice(0, limit).map((r) => <li className="imp-grid" key={r.id}>
         <time dateTime={r.receivedAt}>{stamp(Date.parse(r.receivedAt))}</time>
-        <span className="imp-truncate">{names[r.channel]}{r.environment && <small title={r.environment}>{r.environment}</small>}
+        <span className="imp-truncate">{names[r.channel] ?? r.channel}{r.environment && <small title={r.environment}>{r.environment}</small>}
           {r.keyId && <small title={(sources.get(r.keyId)?.name ?? 'Agent key') + ' · #' + r.keyId}>{sources.get(r.keyId)?.name ?? '#' + r.keyId}</small>}</span>
         <span className="imp-truncate">{r.session
           ? <button className="imp-link" title={r.session} onClick={() => open(r.session!)}>{r.session}</button>
@@ -77,20 +90,23 @@ function Activity({ version, open, reload }: { version: number; open: (id: strin
       </li>)}</ul>
       {data.items.length > limit && <button className="imp-link imp-more" onClick={() => setLimit((n) => n + 12)}>Show more</button>}
     </> : <div className="imp-empty"><Icon name="route" /><span>{attention || keyId || filter
-      ? 'No activity matches these filters.' : 'No recent activity. After your first import, open the session here by its receipt time.'}</span>
+      ? 'No activity matches these filters.' : 'No recent activity. Connect an SDK, OpenTelemetry exporter or file above to inspect your first trajectory.'}</span>
       {(attention || keyId || filter) && <button className="imp-link" onClick={() => { setAttention(false); setKeyId(''); setFilter(''); }}>Clear filters</button>}</div>)}
   </section>;
 }
 
 export function ImportsPage({ search, go, admin }: { search: string; go: Go; admin: boolean }) {
   const params = new URLSearchParams(search);
-  const channel = methods.find((m) => m.id === params.get('source'))?.id ?? 'upload';
+  const rawSource = params.get('source');
+  const channel: VisibleChannel = rawSource === 'http'
+    ? 'sdk'
+    : methods.find((m) => m.id === rawSource)?.id ?? (params.get('sample') === '1' ? 'upload' : 'sdk');
   const [setup] = useState(newId);
   const [version, setVersion] = useState(0);
   const onActivity = useCallback(() => setVersion((n) => n + 1), []);
   const origin = window.history.state;
   const open = (id: string) => go(sessionUrl(id, null), { state: { label: 'Data sources', from: location.pathname + search, parent: origin } });
-  const change = (id: Channel) => go(`/agents/imports?source=${id}`, { replace: true, state: origin });
+  const change = (id: VisibleChannel) => go(`/agents/imports?source=${id}`, { replace: true, state: origin });
   return <div className="imp-page">
     <div className="imp-content">
       <header className="imp-between imp-heading">
@@ -98,7 +114,7 @@ export function ImportsPage({ search, go, admin }: { search: string; go: Go; adm
           {origin?.from?.startsWith('/agents/') && origin.label &&
             <button className="imp-link" onClick={() => go(origin.from, { state: origin.parent })}>← {origin.label}</button>}
           <h1>Data sources</h1>
-          <p>Bring agent conversations, tool calls and outcomes into Nereus.</p>
+          <p>Instrument apps in 1 line with the Nereus SDK, stream standard OpenTelemetry GenAI spans, or sync local Coding Agents.</p>
         </div>
         {admin && <button className="btn" onClick={() => go('/team')}><Icon name="settings" />Manage keys</button>}
       </header>

@@ -128,12 +128,12 @@ test('upload checks stay local until consent, recover a lost response and open a
   await page.getByRole('heading', { name: /Check parcel 102/ }).waitFor();
   assert.equal(await page.getByText(/private-demo-account/).count(), 0);
   await page.goto(demo.url + '/agents/overview?from=1577836800000&to=1577923200000');
-  await button('Open latest session').click();
+  await button('Open latest run').click();
   await page.getByRole('heading', { name: /Check parcel 102|change the delivery address/ }).waitFor();
 });
 
 test('duplicates skip and changed content requires a specific confirmation', async () => {
-  await page.goto(demo.url + '/agents/imports');
+  await page.goto(demo.url + '/agents/imports?source=upload');
   const panel = page.getByRole('region', { name: 'File import' });
   await panel.getByLabel('Transcript files').setInputFiles([chat('parcel-104', 'Can I change the delivery address?'),
     chat('parcel-102', 'Check the updated delivery window')]);
@@ -152,7 +152,7 @@ test('duplicates skip and changed content requires a specific confirmation', asy
 });
 
 test('a labeled file can be found using the same filters as production traffic', async () => {
-  await page.goto(demo.url + '/agents/imports');
+  await page.goto(demo.url + '/agents/imports?source=upload');
   const panel = page.getByRole('region', { name: 'File import' });
   await panel.getByText('Import options').click();
   await panel.getByLabel('Service', { exact: true }).fill('warehouse-check');
@@ -178,7 +178,7 @@ async function verifyOrder(detail: Page, capture = false) {
   if (capture && shots) await detail.screenshot({ path: shots + '/imports-session.png' });
   await detail.getByRole('treeitem').filter({ hasText: 'lookup_order' }).first().click();
   await detail.getByRole('heading', { name: /^Step 1/ }).waitFor();
-  await detail.getByText('Order 1042 is out for delivery.', { exact: true }).first().waitFor();
+  await detail.getByText(/out for delivery/i).first().waitFor();
   const args = detail.locator('.ag-arguments');
   if (await args.count()) await args.first().locator('summary').click();
   assert.match(await detail.locator('.ag-says').allInnerTexts().then((parts) => parts.join(' ')), /order_id[^\d]*1042/);
@@ -258,17 +258,26 @@ test('run the downloaded CLI and every HTTP quickstart, never embed the key or c
   assert.match(dry, /--source codex/);
   assert.doesNotMatch(dry, /--memories|--auto/);
   assert.match(await run('bash', ['-ec', dry]), /No network requests/);
-  await button(/Connect an app/).click();
+  await button(/Python & JS SDK/).click();
   await page.getByText('Waiting for a session').waitFor();
+  await button('Send sample trace now').click();
+  await page.getByText('Sample received').waitFor();
+  assert.match(await page.locator('.imp-receiver').innerText(), /sample-sdk-/);
+  await shot('sdk');
+  await verifyReceiver();
+  await button(/OpenTelemetry/).click();
+  await button('Send sample trace now').click();
+  await page.getByText('Sample received').waitFor();
+  assert.match(await page.locator('.imp-receiver').innerText(), /sample-otlp-/);
+  await button('OpenInference').click();
+  await page.getByText(/OpenAIInstrumentor/).waitFor();
+  await button(/Python & JS SDK/).click();
+  await page.getByText('Using Go, Java, Rust or direct HTTP JSON?').click();
   const received = await run('bash', ['-ec', await copy('POST /api/ingest/agents')]);
   assert.equal(JSON.parse(received).status, 'imported');
-  await page.getByText('Sample received').waitFor();
-  assert.match(await page.locator('.imp-receiver').innerText(), /sample-http-/);
-  await shot('http');
-  await verifyReceiver();
-  await button('Python').click();
+  await button('Python').last().click();
   assert.match(await run('python3', ['-c', await copy('POST /api/ingest/agents')]), /unchanged/);
-  await button('Node.js').click();
+  await button('Node.js').last().click();
   assert.match(await run(process.execPath, ['--input-type=module', '-e', await copy('POST /api/ingest/agents')]), /unchanged/);
   // The published guide is also a client. Use its complete order-tool example verbatim.
   const guide = readFileSync(new URL('../../docs/agent-import.md', import.meta.url), 'utf8');
@@ -312,13 +321,14 @@ test('a member can preview the sample on a phone without write or key management
     assert.equal(await button('Manage keys', phone).count(), 0);
     assert.equal(await phone.getByLabel('Filter by Agent key').count(), 0);
     await shot('mobile', phone);
+    await button(/Upload files/, phone).click();
     await button('Try a sample session', phone).click();
     await button('Check files', phone).click();
     await phone.getByRole('region', { name: 'File import' }).getByText('Ready', { exact: true }).waitFor();
     await phone.getByText(/Preview only/).waitFor();
     assert.equal(await button('Import 1 session', phone).count(), 0);
     await shot('mobile-preview', phone);
-    await button(/Sync a workstation/, phone).click();
+    await button(/Coding Agents/, phone).click();
     assert.equal(await button('Create Agent key', phone).count(), 0);
     await phone.getByText(/Ask a team admin/).waitFor();
     await shot('mobile-cli', phone);
@@ -340,7 +350,7 @@ test('a large local file can be canceled, checked and saved compressed, then ope
       output: [{ type: 'input_text', text: 'Delivery notes ' + 'x'.repeat(1024 * 1024) }] }),
     row('response_item', { type: 'message', role: 'assistant', content: 'Delivery today.' }),
   ].join(''));
-  await page.goto(demo.url + '/agents/imports');
+  await page.goto(demo.url + '/agents/imports?source=upload');
   const panel = page.getByRole('region', { name: 'File import' });
   const field = panel.getByLabel('Transcript files');
   const requests: string[] = [];

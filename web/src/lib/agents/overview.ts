@@ -1,8 +1,8 @@
 import type { Row } from '../../api/agents.ts';
 import { type Filter, filters, type Ranking } from '../../api/overview.ts';
-import { num, plainLine, stamp, text, timeOf } from './format.ts';
+import { num, plainLine, plural, stamp, text, timeOf } from './format.ts';
 import { sessionUrl } from './pages.ts';
-import { stepKey } from './select.ts';
+import { stepKey, turnKey } from './select.ts';
 import { parseRange, rangeParams, type TableRange } from './table.ts';
 
 export interface OverviewState {
@@ -17,7 +17,7 @@ export interface OverviewState {
   prompt?: string;
 }
 
-const SEARCHABLE = new Set<string>(['lessons', 'all', 'pending', 'suspect']);
+const SEARCHABLE = new Set<string>(['lessons', 'all', 'pending', 'suspect', 'hidden', 'context', 'clean']);
 
 export function parseOverview(search: string): OverviewState {
   const p = new URLSearchParams(search);
@@ -66,16 +66,88 @@ export const when = (v: unknown) => {
 
 export function triageInfo(value: unknown): { label: string; tone: 'bad' | 'warn' | 'ok' | 'dim' } | null {
   switch (value) {
-    case 'violation': return { label: 'Auto · Flagged', tone: 'warn' };
-    case 'unrecovered_error': return { label: 'Auto · Unrecovered error', tone: 'bad' };
-    case 'recovered': return { label: 'Auto · Recovered', tone: 'ok' };
-    case 'clean': return { label: 'Auto · Clean', tone: 'ok' };
+    case 'violation': return { label: 'Sequence risk', tone: 'warn' };
+    case 'unrecovered_error': return { label: 'Tool error', tone: 'bad' };
+    case 'hidden_error': return { label: 'Hidden cmd error', tone: 'bad' };
+    case 'recovered': return { label: 'Recovered', tone: 'ok' };
+    case 'clean': return { label: 'Clean', tone: 'ok' };
     default: return null;
   }
 }
 
-export const evidenceKey = (r: Row) => r.evidence_session_id && r.evidence_seq != null
-  ? stepKey(text(r.evidence_session_id), num(r.evidence_seq)) : null;
+/** Single clear status pill for a session row: human decision if present, otherwise automatic diagnosis. */
+export function runStatus(r: Row): { label: string; tone: 'bad' | 'warn' | 'ok' | 'dim' } {
+  const out = text(r.outcome);
+  if (out === 'failed') return { label: 'Confirmed fail', tone: 'bad' };
+  if (out === 'success') return { label: 'Verified pass', tone: 'ok' };
+  if (out === 'outdated') return { label: 'Re-check', tone: 'warn' };
+  return triageInfo(r.auto_triage) ?? { label: 'Recorded', tone: 'dim' };
+}
+
+/** Plain-English 1-sentence diagnosis explaining what Nereus automatically spotted in this run. */
+export function diagnosisSummary(r: Row): { tone: 'bad' | 'warn' | 'ok'; headline: string; detail: string } {
+  const flags = num(r.safety_risks) + num(r.breaches);
+  const unrec = num(r.unrecovered_errors);
+  const hiddenCmds = num(r.failed_commands);
+  const compactions = num(r.compactions);
+  const evicted = num(r.evicted_repeats);
+  const cachePct = r.cache_pct == null ? null : Number(r.cache_pct);
+
+  if (text(r.outcome) === 'failed') {
+    return {
+      tone: 'bad',
+      headline: 'Confirmed task failure',
+      detail: text(r.reason) || 'Marked as failed during investigation. Open the session to inspect the linked step.',
+    };
+  }
+  if (flags > 0) {
+    return {
+      tone: 'warn',
+      headline: `${plural(flags, 'behavior sequence risk')} detected`,
+      detail: 'Individual tool calls succeeded, but a cross-step safety rule or Judge flagged suspicious behavior.',
+    };
+  }
+  if (unrec > 0) {
+    return {
+      tone: 'bad',
+      headline: `${plural(unrec, 'unrecovered tool error')} stopped progress`,
+      detail: 'A tool call failed without a subsequent successful retry. Inspect arguments or linked backend OTel spans.',
+    };
+  }
+  if (hiddenCmds > 0) {
+    return {
+      tone: 'bad',
+      headline: `${plural(hiddenCmds, 'hidden shell command')} failed inside OK tools`,
+      detail: `Outer tool calls reported success, but inner commands exited non-zero${r.first_failed_cmd_turn != null ? ` (starting at Turn ${num(r.first_failed_cmd_turn)})` : ''}.`,
+    };
+  }
+  if (evicted > 0 || compactions > 0 || (cachePct !== null && cachePct < 50)) {
+    const parts: string[] = [];
+    if (compactions > 0) parts.push(`${plural(compactions, 'context compaction')}`);
+    if (evicted > 0) parts.push(`${plural(evicted, 'repeat call')} after context eviction`);
+    if (cachePct !== null && cachePct < 50) parts.push(`low prefix-cache hit (${cachePct}%)`);
+    return {
+      tone: 'warn',
+      headline: `Context & cache signal: ${parts.join(' · ')}`,
+      detail: 'Open Context X-Ray inside the session to check whether early user constraints survived summarization.',
+    };
+  }
+  return {
+    tone: 'ok',
+    headline: num(r.tool_errors) > 0 ? 'Recovered cleanly after earlier retry' : 'Clean execution — ready for reuse',
+    detail: 'No unrecovered errors, hidden command failures, or risky sequences. Eligible for SFT / DPO dataset export.',
+  };
+}
+
+export const evidenceKey = (r: Row) => {
+  if (r.evidence_session_id && r.evidence_seq != null) {
+    return stepKey(text(r.evidence_session_id), num(r.evidence_seq));
+  }
+  if (num(r.failed_commands) > 0 && r.first_failed_cmd_turn != null) {
+    return turnKey(text(r.session_id), num(r.first_failed_cmd_turn));
+  }
+  return null;
+};
 
 /** A tool belongs to the model step that requested it. The branch id alone is not a root. */
 export function callUrl(r: Row): string {

@@ -16,6 +16,7 @@ COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY server/src ./src
 COPY server/migrations ./migrations
+COPY sdk /app/sdk
 COPY --from=web /src/web/dist /app/web/dist
 ENV WEB_DIST=/app/web/dist PORT=8090 NODE_ENV=production
 EXPOSE 8090

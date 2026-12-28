@@ -176,7 +176,10 @@ test('first run: after the admin account is made, the app opens on Overview and 
   await page.getByRole('heading', { name: 'Sessions', level: 1 }).waitFor();
   await total('2 sessions');
   assert.equal(await nav.locator('.nav-item.active').innerText(), 'Sessions');
-  for (const item of ['Steps', 'Messages', 'Search', 'Dashboards']) assert.equal(await nav.getByRole('button', { name: item, exact: true }).count(), 1, item);
+  for (const item of ['Steps', 'Messages']) assert.equal(await nav.getByRole('button', { name: item, exact: true }).count(), 1, item);
+  assert.equal(await nav.getByRole('button', { name: 'Search', exact: true }).count(), 0, 'System telemetry is collapsed by default');
+  await nav.getByRole('button', { name: 'System telemetry' }).click();
+  for (const item of ['Search', 'Dashboards']) assert.equal(await nav.getByRole('button', { name: item, exact: true }).count(), 1, item);
   // The time column comes first, written at one width, with the time zone beside the range.
   assert.deepEqual(await headers(), ['Last activity', 'Session', 'Task outcome', 'Tool errors', 'Risks', 'First input', 'Turns', 'Steps', 'Tokens']);
   // The safety rules have not run on these sessions: their count of risks is a dash.
@@ -373,7 +376,7 @@ test('the session page: facts, the trajectory as lanes, and a turn as a chat', a
   await page.goto(`${base}/agents/sessions/${MAIN_ID}`);
   await page.getByRole('heading', { name: 'Fix the clock test', level: 1 }).waitFor();
   const facts = await page.locator('.ag-sfacts').innerText();
-  assert.match(facts, /^2026-11-17 10:00:00 to 2026-11-17 12:00:04 · 2 turns · 7 steps · 5 tool calls · 1m 10s active · 210 tokens excluding cache · peak context 115 · claude-opus-5-5 · contexts partly inferred$/);
+  assert.match(facts, /^2026-11-17 10:00:00 to 2026-11-17 12:00:04 · 1m 10s active · 2 turns · 7 steps · 5 tool calls · 945 tokens \(87% cache hit\) · peak window 115 · claude-opus-5-5$/);
   assert.deepEqual(await page.locator('.ag-jump button').allInnerTexts(), ['1 failed call', '1 repeated call', '1 compaction', '1 sub-agent']);
   // A small tree opens with its whole structure: turns, steps, the sub-agent as a branch, the compaction.
   assert.deepEqual(await page.locator('.ag-trow').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.key)), [
@@ -413,7 +416,7 @@ test('a step: what the model saw, what it answered, and what its calls returned'
   assert.equal(await input.locator('.ag-msg').count(), 2);
   assert.deepEqual(await input.locator('.ag-call code').allInnerTexts(), ['Read tests/clock_test.py', 'Bash pytest tests/clock_test.py']);
   assert.equal(await input.locator('.ag-msg.tool .ag-bub.bad').count(), 1);
-  await input.getByRole('button', { name: '2 earlier messages, the same as in the previous request' }).click();
+  await input.getByRole('button', { name: '2 earlier messages reused from previous step' }).click();
   await input.locator('.ag-mark', { hasText: 'New in this request' }).waitFor();
   assert.equal(await input.locator('.ag-msg.user').count(), 1);
   assert.match(await input.locator('.ag-notice', { hasText: 'Attachment' }).innerText(), /<system-reminder>Today is 2026-11-17\.<\/system-reminder>/);
@@ -435,7 +438,7 @@ test('a step: what the model saw, what it answered, and what its calls returned'
   await lane(`s:${AGENT_FILE_ID}:2`).click();
   await pane().getByRole('heading', { name: /^Step 1/ }).waitFor();
   assert.match(await pane().locator('.ag-crumbs').innerText(), /^Turn 1 › Step 3 · Explore$/);
-  assert.match(await pane().locator('.ag-pmeta').innerText(), /context inferred/);
+  assert.match(await pane().locator('.ag-ctx-bar').innerText(), /Context window/);
 });
 
 test('a compaction, the Jump to buttons, the arrow keys and the SQL of the selection', async () => {

@@ -1,6 +1,6 @@
 import type pg from 'pg';
 
-export type Channel = 'upload' | 'cli' | 'http';
+export type Channel = 'upload' | 'cli' | 'http' | 'sdk' | 'otlp';
 export interface ImportSource {
   setupId: string | null;
   environment: string | null;

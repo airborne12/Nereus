@@ -3,7 +3,7 @@ import { ApiError, get, parse, send } from './http.ts';
 export const MAX_REQUEST = 32 * 1024 * 1024;
 export const MAX_EXPANDED = 64 * 1024 * 1024;
 
-export type Channel = 'upload' | 'cli' | 'http';
+export type Channel = 'sdk' | 'otlp' | 'cli' | 'upload' | 'http';
 
 export interface IngestChildPayload {
   id: string;

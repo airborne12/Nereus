@@ -43,7 +43,9 @@ import { IngestKeys } from './control/ingest-keys.ts';
 import { type IngestLimits, rumRoutes } from './rum/http.ts';
 import { importChannel, importEnvironment, importSetup } from './api/agents/ingest-body.ts';
 import { agentIngestRoute } from './api/agents/ingest.ts';
+import { otlpIngestRoute } from './api/agents/otlp.ts';
 import { agentRoutes } from './api/agents/routes.ts';
+import { NEREUS_JS_MJS, NEREUS_JS_TGZ, NEREUS_PYTHON_TGZ } from './semantics/ingest/sdk-bundle.ts';
 import { SHIPPER_MJS } from './semantics/ingest/shipper-script.ts';
 import type { Load } from './semantics/ingest/writer.ts';
 import { Leases, type LeaseStore } from './db/leases.ts';
@@ -136,6 +138,7 @@ export function createApp({ doris, db, auth, content, ingestKeys, ingestLimits, 
   const account = authRoutes(auth, send);
   const rum = rumRoutes({ doris, keys: ingestKeys, source: rumSource(db), send, limits: ingestLimits });
   const agentIngest = agentIngestRoute({ doris, db, auth, keys: ingestKeys, send, load: agentLoad, leases: reviewLease });
+  const otlpIngest = otlpIngestRoute({ doris, db, auth, keys: ingestKeys, send, load: agentLoad });
   const contentApi = contentRoutes(content, send, fetchImpl);
   const agents = agentRoutes({ doris, db, send, judges, reviewLease });
   const sources = sourcesFor(db);
@@ -185,6 +188,15 @@ export function createApp({ doris, db, auth, content, ingestKeys, ingestLimits, 
       await doris.query('SELECT 1');
       return send(res, 200, { ok: true });
     }
+    if (path === '/v1/traces') return otlpIngest(req, res);
+    if (path === '/v1/logs' || path === '/v1/metrics') {
+      if ((req.headers['content-type'] ?? '').includes('protobuf')) {
+        res.writeHead(200, { 'content-type': 'application/x-protobuf', 'content-length': 0 });
+        res.end();
+        return;
+      }
+      return send(res, 200, { partialSuccess: {} });
+    }
     if (!path.startsWith('/api/')) {
       if (req.method === 'GET' && path === '/sdk/nereus-ship.mjs') {
         const buf = Buffer.from(SHIPPER_MJS, 'utf8');
@@ -196,11 +208,39 @@ export function createApp({ doris, db, auth, content, ingestKeys, ingestLimits, 
         res.end(buf);
         return;
       }
+      if (req.method === 'GET' && path === '/sdk/nereus.mjs') {
+        res.writeHead(200, {
+          'content-type': 'text/javascript; charset=utf-8',
+          'content-length': NEREUS_JS_MJS.length,
+          'cache-control': 'no-cache',
+        });
+        res.end(NEREUS_JS_MJS);
+        return;
+      }
+      if (req.method === 'GET' && (path === '/sdk/nereus-sdk.tgz' || path === '/sdk/nereus-python.tar.gz')) {
+        const buf = path.endsWith('.tgz') ? NEREUS_JS_TGZ : NEREUS_PYTHON_TGZ;
+        res.writeHead(200, {
+          'content-type': 'application/gzip',
+          'content-length': buf.length,
+          'cache-control': 'no-cache',
+        });
+        res.end(buf);
+        return;
+      }
       if (req.method !== 'GET' || !webDir) return send(res, 404, { error: 'not found' });
       return serveStatic(webDir, path, res);
     }
-    // Browser SDK and live agent trajectory ingestion: authorised by ingestion key, API key or session login.
+    // Browser SDK, OTLP GenAI spans, and live agent trajectory ingestion: authorised by ingestion key, API key or session login.
     if (path === '/api/ingest/sessions') return rum.ingest(req, res);
+    if (path === '/api/otlp/v1/traces') return otlpIngest(req, res);
+    if (path === '/api/otlp/v1/logs' || path === '/api/otlp/v1/metrics') {
+      if ((req.headers['content-type'] ?? '').includes('protobuf')) {
+        res.writeHead(200, { 'content-type': 'application/x-protobuf', 'content-length': 0 });
+        res.end();
+        return;
+      }
+      return send(res, 200, { partialSuccess: {} });
+    }
     if (path === '/api/ingest/agents' || path.startsWith('/api/ingest/agents/')) return agentIngest(req, res, path);
     if (path.startsWith('/api/auth/')) {
       if (await account.handlePublic(req, res, path)) return;

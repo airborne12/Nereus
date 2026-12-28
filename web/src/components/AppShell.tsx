@@ -5,7 +5,7 @@ import { Icon, type IconName } from './Icon.tsx';
 export type Page = 'agent-overview' | 'agent-imports' | 'agent-sessions' | 'agent-steps' | 'agent-messages' | 'agent-risks' | 'agent-sequences' | 'agent-judges' | 'agent-memories'
   | 'search' | 'saved' | 'chart' | 'alerts' | 'sessions' | 'service-map' | 'dashboards' | 'settings';
 
-/** The pages under Sessions in the Agent trajectories area. */
+/** Advanced granular views under Sessions; only expanded in the sidebar when active. */
 const AGENT_SUBS: { page: Page; label: string }[] = [
   { page: 'agent-steps', label: 'Steps' },
   { page: 'agent-messages', label: 'Messages' },
@@ -14,13 +14,16 @@ const AGENT_SUBS: { page: Page; label: string }[] = [
 
 interface NavItem { page: Page; label: string; icon: IconName; beta?: boolean }
 
-const AGENT_ITEMS: NavItem[] = [
+const AGENT_CORE: NavItem[] = [
   { page: 'agent-overview', label: 'Overview', icon: 'overview' },
   { page: 'agent-sessions', label: 'Sessions', icon: 'route' },
+  { page: 'agent-imports', label: 'Data sources', icon: 'upload' },
+];
+
+const AGENT_EVOLVE: NavItem[] = [
   { page: 'agent-sequences', label: 'Sequences', icon: 'sequence' },
   { page: 'agent-judges', label: 'Judges', icon: 'judge' },
   { page: 'agent-memories', label: 'Memories', icon: 'memory' },
-  { page: 'agent-imports', label: 'Data sources', icon: 'upload' },
 ];
 
 const ITEMS: NavItem[] = [
@@ -63,22 +66,33 @@ interface Props {
 export function AppShell({ page, user, favorites, agents, onHome, onNavigate, onOpen, onLogout, children }: Props) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [menu, setMenu] = useState(false);
+  const isSystemPage = !page.startsWith('agent-') && page !== 'settings';
+  const [showSystem, setShowSystem] = useState(() => !agents || isSystemPage);
   const [showFav, setShowFav] = useState<Record<string, boolean>>({ saved: true, dashboards: true });
+
+  useEffect(() => {
+    if (isSystemPage) setShowSystem(true);
+  }, [isSystemPage]);
+
   useEffect(() => {
     try {
       localStorage.setItem('nereus.navCollapsed', collapsed ? '1' : '0');
     } catch { /* private mode */ }
   }, [collapsed]);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const subActive = AGENT_SUBS.some((s) => s.page === page);
 
-  const item = (it: NavItem) => (
-    <button type="button" className={`nav-item${page === it.page ? ' active' : ''}`} title={it.label}
-      aria-label={it.label} aria-current={page === it.page ? 'page' : undefined} onClick={() => onNavigate(it.page)}>
-      <Icon name={it.icon} />
-      {!collapsed && <span>{it.label}</span>}
-      {!collapsed && it.beta && <span className="badge">Beta</span>}
-    </button>
-  );
+  const item = (it: NavItem) => {
+    const active = page === it.page || (it.page === 'agent-sessions' && subActive && collapsed);
+    return (
+      <button type="button" className={`nav-item${active ? ' active' : ''}`} title={it.label}
+        aria-label={it.label} aria-current={page === it.page ? 'page' : undefined} onClick={() => onNavigate(it.page)}>
+        <Icon name={it.icon} />
+        {!collapsed && <span>{it.label}</span>}
+        {!collapsed && it.beta && <span className="badge">Beta</span>}
+      </button>
+    );
+  };
 
   return (
     <div className={`shell${collapsed ? ' nav-collapsed' : ''}`}>
@@ -91,12 +105,12 @@ export function AppShell({ page, user, favorites, agents, onHome, onNavigate, on
         </div>
         <div className="nav-scroll">
           {agents && <>
-            {!collapsed && <div className="nav-section">Agent trajectories</div>}
+            {!collapsed && <div className="nav-section">Agent workspace</div>}
             <ul className="nav-items" aria-label="Agent trajectories">
-              {AGENT_ITEMS.map((it) => (
+              {AGENT_CORE.map((it) => (
                 <li key={it.page}>
                   {item(it)}
-                  {!collapsed && it.page === 'agent-sessions' && (
+                  {!collapsed && it.page === 'agent-sessions' && (page === 'agent-sessions' || subActive) && (
                     <ul className="nav-subs">
                       {AGENT_SUBS.map((s) => (
                         <li key={s.page}>
@@ -109,37 +123,54 @@ export function AppShell({ page, user, favorites, agents, onHome, onNavigate, on
                 </li>
               ))}
             </ul>
-            {!collapsed && <div className="nav-section">Observability</div>}
+            {!collapsed && <div className="nav-section">Guardrails & memory</div>}
+            <ul className="nav-items" aria-label="Guardrails and memory">
+              {AGENT_EVOLVE.map((it) => <li key={it.page}>{item(it)}</li>)}
+            </ul>
+            {!collapsed ? (
+              <button
+                type="button"
+                className="nav-section nav-section-toggle"
+                aria-expanded={showSystem}
+                onClick={() => setShowSystem(!showSystem)}
+              >
+                <span>System telemetry</span>
+                <Icon name={showSystem ? 'chevron-down' : 'chevron-right'} />
+              </button>
+            ) : null}
           </>}
-          <ul className="nav-items">
-            {ITEMS.map((it) => (
-              <li key={it.page}>
-                <div className="nav-row">
-                  {item(it)}
-                  {!collapsed && (it.page === 'saved' || it.page === 'dashboards') && (
-                    <button type="button" className="fav-toggle" aria-label={`${showFav[it.page] ? 'Hide' : 'Show'} favorite ${it.label.toLowerCase()}`}
-                      title={showFav[it.page] ? 'Hide favorites' : 'Show favorites'} onClick={() => setShowFav({ ...showFav, [it.page]: !showFav[it.page] })}>
-                      <Icon name={showFav[it.page] ? 'chevron-down' : 'chevron-right'} />
-                    </button>
-                  )}
-                </div>
-                {!collapsed && (it.page === 'saved' || it.page === 'dashboards') && showFav[it.page] && (
-                  <ul className="nav-favs" aria-label={`Favorite ${it.label.toLowerCase()}`}>
-                    {(it.page === 'saved' ? favorites.searches : favorites.dashboards).map((f) => (
-                      <li key={f.id}>
-                        <button type="button" onClick={() => onOpen(it.page === 'saved' ? `/search?saved=${f.id}` : `/dashboards/${f.id}`)}>
-                          {f.alertState === 'ALERT' && <span className="lvl-error">●</span>}<span>{f.name}</span>
+          {(!agents || showSystem || collapsed) && (
+            <ul className="nav-items" aria-label="System telemetry">
+              {ITEMS.map((it) => {
+                const favList = it.page === 'saved' ? favorites.searches : it.page === 'dashboards' ? favorites.dashboards : null;
+                const hasFavs = Boolean(favList && favList.length > 0);
+                return (
+                  <li key={it.page}>
+                    <div className="nav-row">
+                      {item(it)}
+                      {!collapsed && hasFavs && (
+                        <button type="button" className="fav-toggle" aria-label={`${showFav[it.page] ? 'Hide' : 'Show'} favorite ${it.label.toLowerCase()}`}
+                          title={showFav[it.page] ? 'Hide favorites' : 'Show favorites'} onClick={() => setShowFav({ ...showFav, [it.page]: !showFav[it.page] })}>
+                          <Icon name={showFav[it.page] ? 'chevron-down' : 'chevron-right'} />
                         </button>
-                      </li>
-                    ))}
-                    {(it.page === 'saved' ? favorites.searches : favorites.dashboards).length === 0 && (
-                      <li className="muted small nav-fav-empty">No favorites. Star on {it.label}.</li>
+                      )}
+                    </div>
+                    {!collapsed && hasFavs && showFav[it.page] && (
+                      <ul className="nav-favs" aria-label={`Favorite ${it.label.toLowerCase()}`}>
+                        {favList!.map((f) => (
+                          <li key={f.id}>
+                            <button type="button" onClick={() => onOpen(it.page === 'saved' ? `/search?saved=${f.id}` : `/dashboards/${f.id}`)}>
+                              {f.alertState === 'ALERT' && <span className="lvl-error">●</span>}<span>{f.name}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
                     )}
-                  </ul>
-                )}
-              </li>
-            ))}
-          </ul>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
         <div className="nav-foot">
           <button type="button" className={`nav-item${page === 'settings' ? ' active' : ''}`} title="Team settings"
@@ -169,8 +200,3 @@ export function AppShell({ page, user, favorites, agents, onHome, onNavigate, on
     </div>
   );
 }
-
-const PLANNED: Partial<Record<Page, string>> = {
-  sessions: 'Client sessions: browser session replay linked to traces.',
-  'service-map': 'Service map: services and the calls between them, from traces.',
-};

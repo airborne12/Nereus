@@ -20,7 +20,7 @@
 .imp-heading > div { display: grid; gap: var(--spacing-02); flex: 1 1 var(--layout-side); }
 .imp-heading .imp-link { font: var(--type-label); }
 .imp-card { min-width: 0; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-panel); }
-.imp-methods { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--spacing-03); }
+.imp-methods { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--spacing-03); }
 .imp-methods button {
   display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-03); padding: var(--spacing-03);
   text-align: left; border-radius: var(--radius-panel); overflow-wrap: anywhere;
@@ -145,7 +145,7 @@
   .imp-step h3 { margin-left: calc(-1 * var(--spacing-07)); }
 }
 @media (width >= 66rem) {
-  .imp-methods { gap: var(--spacing-04); }
+  .imp-methods { grid-template-columns: repeat(4,minmax(0,1fr)); gap: var(--spacing-04); }
   .imp-methods button { flex-direction: row; align-items: center; gap: var(--spacing-04); }
   .imp-file-head { grid-template-columns: minmax(0,1.6fr) minmax(var(--layout-panel),1fr); }
   .imp-file-head.compact { grid-template-columns: minmax(0,1fr); }

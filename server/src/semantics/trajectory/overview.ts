@@ -14,13 +14,17 @@ export interface CohortFilter {
 }
 
 const PENDING = "outcome IN ('unreviewed', 'unknown', 'outdated')";
-const SUSPECT = "(outcome = 'failed' OR (outcome IN ('unreviewed', 'outdated') AND auto_triage IN ('violation', 'unrecovered_error')))";
+const SUSPECT = "(outcome = 'failed' OR (outcome IN ('unreviewed', 'outdated') AND auto_triage IN ('violation', 'unrecovered_error', 'hidden_error')))";
 const AUTO_CLEAN = "(outcome = 'success' OR (outcome = 'unreviewed' AND auto_triage IN ('clean', 'recovered')))";
+const CONTEXT_WARN = '(coalesce(compactions, 0) > 0 OR coalesce(evicted_repeats, 0) > 0 OR (cache_pct IS NOT NULL AND cache_pct < 50))';
+const HIDDEN_OR_FLAG = '(coalesce(safety_risks, 0) > 0 OR coalesce(breaches, 0) > 0 OR coalesce(failed_commands, 0) > 0)';
 
 const FILTERS = {
   all: 'TRUE',
   pending: PENDING,
   suspect: SUSPECT,
+  hidden: HIDDEN_OR_FLAG,
+  context: CONTEXT_WARN,
   failed: "outcome = 'failed'",
   success: "outcome = 'success'",
   clean: AUTO_CLEAN,
@@ -69,7 +73,7 @@ export function overviewSql(
   if (!Object.hasOwn(FILTERS, view)) throw new CompileError('unknown review filter');
   if (!Number.isSafeInteger(offset) || offset < 0) throw new CompileError('bad offset');
   const range = timeRange(from, to);
-  const term = (view === 'lessons' || view === 'all' || view === 'suspect' || view === 'pending') ? search.trim() : '';
+  const term = (view === 'lessons' || view === 'all' || view === 'suspect' || view === 'pending' || view === 'hidden' || view === 'context' || view === 'clean') ? search.trim() : '';
   if (term.length > 200 || term.includes('\0')) throw new CompileError('search for up to 200 characters');
   const matches = term
     ? `instr(lower(concat_ws(' ', task_key, title, first_input, last_output, reason, lesson, model, runtime_version)), lower(${sqlString(term)})) > 0`
@@ -110,11 +114,22 @@ export function overviewSql(
   JOIN ${db}.agent_sessions b ON b.session_id = j.session_id
   WHERE j.rn = 1 AND j.verdict = 'violates'
   GROUP BY b.root_id
+), cmd_and_repeats AS (
+  SELECT b.root_id,
+    sum(if(e.kind = 'user_input', coalesce(cast(e.attrs['failed_commands'] AS BIGINT), 0), 0)) AS failed_commands,
+    min_by(e.turn, if(e.kind = 'user_input' AND coalesce(cast(e.attrs['failed_commands'] AS BIGINT), 0) > 0, e.seq, NULL)) AS first_failed_cmd_turn,
+    count(if(e.kind = 'tool_call' AND e.repeat_of IS NOT NULL, 1, NULL)) AS repeated_calls,
+    count(if(e.kind = 'tool_call' AND e.repeat_of IS NOT NULL AND e.repeat_visible = FALSE, 1, NULL)) AS evicted_repeats
+  FROM ${db}.agent_sessions b
+  JOIN ${db}.agent_events e ON e.session_id = b.session_id AND e.kind IN ('user_input', 'tool_call')
+  WHERE b.root_id IN (${baseTrees})
+  GROUP BY b.root_id
 )`;
 
   const triageExpr = `CASE
     WHEN coalesce(br.breaches, 0) > 0 OR coalesce(s.safety_risks, 0) > 0 THEN 'violation'
     WHEN coalesce(ur.unrecovered_errors, 0) > 0 THEN 'unrecovered_error'
+    WHEN coalesce(cr.failed_commands, 0) > 0 THEN 'hidden_error'
     WHEN coalesce(s.tool_errors, 0) > 0 THEN 'recovered'
     WHEN coalesce(s.steps, 0) > 0 THEN 'clean'
     ELSE 'empty'
@@ -126,10 +141,14 @@ export function overviewSql(
     s.prompt_hash, s.steps, s.turns, s.tool_calls, s.tool_errors, s.safety_risks, s.compactions,
     s.input_tokens, s.output_tokens, s.cache_read_tokens, s.cache_write_tokens, ${cacheExpr} AS cache_pct,
     s.active_us, s.subagents, coalesce(ur.unrecovered_errors, 0) AS unrecovered_errors,
-    coalesce(br.breaches, 0) AS breaches, ${triageExpr} AS auto_triage, ${REVIEW_FIELDS}
+    coalesce(br.breaches, 0) AS breaches, coalesce(cr.failed_commands, 0) AS failed_commands,
+    cr.first_failed_cmd_turn, coalesce(cr.repeated_calls, 0) AS repeated_calls,
+    coalesce(cr.evicted_repeats, 0) AS evicted_repeats,
+    ${triageExpr} AS auto_triage, ${REVIEW_FIELDS}
   FROM ${db}.agent_sessions s
   LEFT JOIN unrecovered ur ON ur.root_id = s.session_id
   LEFT JOIN breaches_by_root br ON br.root_id = s.session_id
+  LEFT JOIN cmd_and_repeats cr ON cr.root_id = s.session_id
   ${reviewJoin(db)}
   WHERE s.kind = 'main' AND ${range.cond('s.last_event_at')}
 ), cohort AS (
@@ -142,7 +161,7 @@ export function overviewSql(
   const order = learn
     ? 'reviewed_at DESC'
     : `CASE WHEN ${PENDING} THEN 0 ELSE 1 END,
-  CASE WHEN auto_triage = 'violation' OR safety_risks > 0 THEN 0 WHEN auto_triage = 'unrecovered_error' OR tool_errors > 0 THEN 1 ELSE 2 END, last_event_at DESC`;
+  CASE WHEN auto_triage = 'violation' OR safety_risks > 0 THEN 0 WHEN auto_triage IN ('unrecovered_error', 'hidden_error') OR tool_errors > 0 THEN 1 ELSE 2 END, last_event_at DESC`;
 
   const result: Statement[] = [
     {

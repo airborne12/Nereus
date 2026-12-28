@@ -1,7 +1,7 @@
 import { type Risk, type Row, sessionPath, type Statement } from './agents.ts';
 import { get, send } from './http.ts';
 
-export const filters = ['all', 'pending', 'suspect', 'failed', 'success', 'clean', 'errors', 'flags', 'lessons', 'training'] as const;
+export const filters = ['all', 'pending', 'suspect', 'hidden', 'context', 'failed', 'success', 'clean', 'errors', 'flags', 'lessons', 'training'] as const;
 export type Filter = (typeof filters)[number];
 export type Ranking = 'tool' | 'model' | 'tokens' | 'errors' | 'cache';
 export type Outcome = 'success' | 'failed' | 'unknown';
